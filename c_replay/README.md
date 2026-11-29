@@ -67,15 +67,24 @@ BUNDLE_ID=B-9 DATABASE_URL=postgresql://... python -m c_replay.job
 운영 화면(`GET /admin`)을 띄우는 예:
 
 ```bash
-B_URL=http://localhost:8100 D_URL=http://localhost:8300 uvicorn c_replay.api.main:app --port 8200
+B_URL=http://localhost:8100 D_URL=http://localhost:8300 PROM_URL=http://localhost:9090 uvicorn c_replay.api.main:app --port 8200
 ```
 
 - 화면은 C 서버 한 곳만 부른다. B·D는 C의 `/api/b/…`, `/api/d/…` 중계를 거친다. 그래서 B·D에 브라우저 호출 허용(CORS)이 필요 없다.
 - 중계는 화면이 쓰는 경로만 넘긴다(명세 `docs/openapi/c_replay.json`의 `/api/{service}/{path}`).
 - 검증은 B가 만든 검증 ID 하나로 따라간다: 게이트·지표는 B의 `GET /bundles/{id}/validation`, 달라진 거래는 같은 ID로 C의 `/diffs`.
-- 반입 ID·번들 ID·배포 ID 칸은 저장된 값을 고르는 목록(datalist)이 붙어 있다. 고르면 바로 조회하고, 직접 입력도 된다.
+- 반입·배포 칸은 고르기 목록(select)이다. 화면에는 설명(파일 이름·번들·상태·시각)만 보이고 ID는 보이지 않는다. 고르면 바로 조회한다.
+- 번들 칸은 입력란에 고르기 목록(datalist)이 붙어 있다. 번들 ID는 직접 입력해도 된다.
+- 화면 문구는 실제 서비스에 넣을 것만 둔다. 설명 문단, 모듈 이름(B·C·D), 상태 코드, 시스템 ID(배포·검증·반입), 응답 전체 보기는 넣지 않는다.
   - 번들은 B `GET /bundles`, 배포는 D `GET /deployments?limit=50`에서 읽는다(최신 먼저). 칸을 누를 때 다시 읽는다(3초에 한 번).
   - 반입은 B에 목록 API가 없어서, 이 브라우저에서 올리거나 조회한 반입만 기억한다(localStorage, 최근 30건).
+- 배포 탭에는 canary 감시가 보인다 (MON-02 화면 쪽).
+  - 감시 판단: 판단 시작 조건(후보 판정 10건, 채점 5건)까지 몇 건 남았는지, 지표 3개(오판율·처리 실패율·처리 시간)의 후보·운영 값과 기준.
+  - 감시 지표 추이: 같은 지표 3개를 배포 시작부터 그래프로. 후보·운영 선과 기준선을 같이 그린다.
+  - 값은 C의 `GET /canary-metrics`가 Prometheus(`PROM_URL`)에서 읽는다. 질의는 A 차트의 AnalysisTemplate과 같은 식이다.
+  - 기준값은 환경변수 `CANARY_*`로 바꿀 수 있다. 기본값은 A 차트 `values.yaml`의 `analysis`와 같다. 차트 값이 바뀌면 `test_default_criteria_match_a_chart_values`가 실패해서 알려 준다.
+  - `PROM_URL`이 없거나 Prometheus에 연결할 수 없으면 감시 칸에만 오류가 보이고, 배포 조회·롤백은 그대로 된다.
+  - 화면만 볼 때: `?mock=canary`(통과), `?mock=rollback`(오판율 초과).
 - 화면은 탭 두 개다: [반입·검증·승인] / [배포]. 주소 끝에 `#deploy`를 붙이면 배포 탭으로 연다.
   - 현재 운영 번들은 두 탭 위에 늘 보인다.
   - 다른 탭에 있어도 배포 자동 조회는 계속 돈다. 배포 탭 이름 옆에 상태(진행 중·롤백됨·전체 반영)를 띄운다.

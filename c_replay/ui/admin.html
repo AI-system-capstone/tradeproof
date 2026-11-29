@@ -9,10 +9,13 @@
      A의 담당자 검토 화면(a_screening/ui/review.html)과는 별도. -->
 <style>
   :root { --bg:#f4f5f7; --panel:#fff; --text:#1d2330; --muted:#5d6576; --line:#d9dde5;
-          --accent:#2457c5; --ok:#1e7a46; --ok-bg:#e3f4ea; --bad:#b3261e; --bad-bg:#fde7e5; --warn:#8a5a00; --warn-bg:#fff2d6; }
+          --accent:#2457c5; --ok:#1e7a46; --ok-bg:#e3f4ea; --bad:#b3261e; --bad-bg:#fde7e5; --warn:#8a5a00; --warn-bg:#fff2d6;
+          /* 감시 그래프 선 색: 1 = 후보, 2 = 운영 (번들이 바뀌어도 역할로 고정) */
+          --series-1:#2a78d6; --series-2:#eb6834; }
   @media (prefers-color-scheme: dark) {
     :root { --bg:#14171d; --panel:#1c2028; --text:#e6e9ef; --muted:#a0a8b8; --line:#343a46;
-            --accent:#7aa2ff; --ok:#6fd39a; --ok-bg:#17321f; --bad:#ff8a80; --bad-bg:#3d1a18; --warn:#f3c25b; --warn-bg:#3a2f12; }
+            --accent:#7aa2ff; --ok:#6fd39a; --ok-bg:#17321f; --bad:#ff8a80; --bad-bg:#3d1a18; --warn:#f3c25b; --warn-bg:#3a2f12;
+            --series-1:#3987e5; --series-2:#d95926; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
@@ -20,12 +23,12 @@
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 16px;
            background: var(--panel); border-bottom: 1px solid var(--line); }
   h1 { font-size: 16px; margin: 0; flex: 1; }
-  main { max-width: 900px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+  main { padding: 16px; display: grid; gap: 16px; }   /* 화면 양옆을 다 쓴다 */
   section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
   h2 { font-size: 15px; margin: 0 0 10px; }
   h3 { font-size: 13px; margin: 14px 0 6px; color: var(--muted); }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  input, button { font: inherit; color: var(--text); background: var(--panel);
+  input, button, select { font: inherit; color: var(--text); background: var(--panel);
                   border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; }
   input[type=text] { min-width: 0; width: 180px; }
   input.wide { flex: 1; }
@@ -39,7 +42,8 @@
   th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
   th { color: var(--muted); font-weight: 500; white-space: nowrap; }
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
-  .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px;
+  th.num { text-align: right; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; white-space: nowrap;
          background: var(--warn-bg); color: var(--warn); }
   .tag.ok { background: var(--ok-bg); color: var(--ok); }
   .tag.bad { background: var(--bad-bg); color: var(--bad); }
@@ -82,6 +86,20 @@
   .panel { display: grid; gap: 16px; min-width: 0; }
   .panel[hidden] { display: none; }
   summary { cursor: pointer; }
+  /* 배포 탭 canary 감시: 그래프 3개를 한 줄에 (좁으면 아래로) */
+  .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--muted); margin: 2px 0 6px; }
+  .key { display: inline-block; width: 14px; margin-right: 5px; vertical-align: middle; border-top: 2px solid; }
+  .key.c { border-color: var(--series-1); } .key.s { border-color: var(--series-2); } .key.t { border-top: 2px dashed var(--muted); }
+  /* 넓으면 한 줄에 셋, 좁으면 하나씩 (2+1 로 빈칸이 생기지 않게). 하나씩일 때는 글자가 너무 커지지 않게 폭 제한 */
+  .charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 760px) { .charts { grid-template-columns: 1fr; } .chart svg { max-width: 440px; } }
+  .chart { position: relative; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px 4px; min-width: 0; }
+  .chart h4 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+  .chart svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: none; }
+  .chart .empty { height: 120px; display: grid; place-items: center; }
+  .tip { position: absolute; z-index: 1; pointer-events: none; background: var(--panel); border: 1px solid var(--line);
+         border-radius: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); }
+  .tip[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -106,8 +124,7 @@
     <div class="row">
       <input type="file" id="importFile" accept=".zip" aria-label="반입 ZIP 파일">
       <button class="primary" id="btnUpload">업로드</button>
-      <input type="text" id="importId" list="importList" placeholder="반입 ID (고르거나 입력)" aria-label="반입 ID" autocomplete="off">
-      <datalist id="importList"></datalist>
+      <select id="importId" aria-label="반입"><option value="">반입 선택</option></select>
       <button id="btnImport">조회</button>
     </div>
     <div class="out" id="importOut" aria-live="polite"></div>
@@ -116,20 +133,20 @@
   <section>
     <h2>2. 검증·승인</h2>
     <div class="row">
-      <input type="text" id="bundleId" list="bundleList" placeholder="번들 ID (고르거나 입력)" aria-label="번들 ID" autocomplete="off">
+      <input type="text" id="bundleId" list="bundleList" placeholder="번들 선택" aria-label="번들" autocomplete="off">
       <datalist id="bundleList"></datalist>
       <button id="btnBundle">조회</button>
     </div>
     <div class="out" id="bundleOut" aria-live="polite"></div>
     <div class="row" style="margin-top:10px">
-      <input type="text" class="wide" id="reason" placeholder="사유 (승인·반려·다시 검증·잠금 풀기)" aria-label="사유">
+      <input type="text" class="wide" id="reason" placeholder="사유" aria-label="사유">
       <button class="primary" id="btnApprove">승인</button>
       <button class="danger" id="btnReject">반려</button>
-      <button id="btnRetry" disabled data-locked="1" title="검증이 실행 오류로 끝난 후보(candidate) 번들일 때 켜짐">다시 검증</button>
+      <button id="btnRetry" disabled data-locked="1">다시 검증</button>
     </div>
     <!-- 항상 보인다. 배포 요청이 pending(D 접수 여부 모름)일 때만 확인 칸이 켜지고, 체크해야 버튼이 켜진다 -->
-    <div class="row recover" id="recoverRow" title="배포 요청이 D 접수 여부 모름(pending)일 때 켜짐">
-      <label style="flex:1"><input type="checkbox" id="recoverOk" disabled> D 에 이 번들의 배포 요청이 없음(미접수)을 확인했습니다</label>
+    <div class="row recover" id="recoverRow">
+      <label style="flex:1"><input type="checkbox" id="recoverOk" disabled> 배포 요청이 접수되지 않았음을 확인했습니다</label>
       <button class="danger" id="btnRecover" disabled data-locked="1">배포 잠금 풀기</button>
     </div>
     <div class="out" id="approvalOut" aria-live="polite"></div>
@@ -140,11 +157,10 @@
   <section>
     <h2>배포</h2>
     <div class="row">
-      <input type="text" id="deployId" list="deployList" placeholder="배포 ID (고르거나 입력)" aria-label="배포 ID" autocomplete="off">
-      <datalist id="deployList"></datalist>
+      <select id="deployId" aria-label="배포"><option value="">배포 선택</option></select>
       <button id="btnDeploy">조회</button>
       <input type="text" id="rollbackReason" placeholder="롤백 사유 (선택)" aria-label="롤백 사유">
-      <button class="danger" id="btnRollback" disabled data-locked="1" title="배포를 조회한 뒤, 진행 중이거나 전체 반영된 배포일 때 켜짐">롤백</button>
+      <button class="danger" id="btnRollback" disabled data-locked="1">롤백</button>
     </div>
     <div class="out" id="deployOut" aria-live="polite"></div>
   </section>
@@ -180,6 +196,8 @@
    C  GET  /validations/{id}               -> {status, created_at, started_at, progress:{stage:"golden"|"replay", done, total, updated_at} | null}
                                               검증이 queued·running 일 때만 부른다 (진행 막대·경과 시간용)
       GET  /validations/{id}/diffs         -> {items:[{tx_id, direction, before:{bundle_id, classification, reasons}, after:{bundle_id, classification, reasons}, fields_changed:[{field, before, after}]}], total}
+      GET  /canary-metrics?candidate&stable&start[&end] -> {criteria, now:{candidate, stable}, judgement:{ready, incorrect_rate, failure_rate,
+                                              processing_time_ratio}, series:{incorrect_rate, failure_rate, processing_seconds}} (C 가 Prometheus 에서 읽음)
    D  GET  /deployments/{id}               -> {deployment_id, bundle_id, previous_bundle_id, status, weight, step_index, steps,
                                                rollback_reason:"manual"|"analysis_failed"|null,
                                                analysis:{result, checks, message, registry_sync, registry_change, rollback, initial}}
@@ -259,6 +277,32 @@ function mockDeploy(fail) {
   };
 }
 if (MOCK && ['canary', 'rollback'].includes(q.get('mock'))) MOCK['GET d/deployments'] = mockDeploy(q.get('mock') === 'rollback');
+// canary 감시 지표 목업: 조회할 때마다 후보 판정·채점이 쌓인다. ?mock=rollback 이면 오판율이 기준(30%)을 넘는다
+function mockCanary(fail) {
+  const pts = {}, first = new Date().toISOString();
+  for (const k of ['incorrect_rate', 'failure_rate', 'processing_seconds']) pts[k] = { candidate: [], stable: [] };
+  let n = 0;
+  return (body, path) => {
+    const p = new URLSearchParams(path.split('?')[1] || ''), t = Date.now() / 1000;
+    n += 1;
+    const ca = { results: 4 * n, graded: Math.max(0, 2 * n - 1), failed: 0, processing_seconds_avg: 11 + (n % 4) * 0.4 };
+    ca.incorrect = fail ? Math.ceil(ca.graded * 0.5) : Math.floor(ca.graded * 0.15);
+    const st = { results: 200 + 20 * n, graded: 30 + n, incorrect: 3, failed: 2, processing_seconds_avg: 10 + (n % 3) * 0.3 };
+    const rate = (a, b) => (b ? a / b : null);
+    const add = (k, c, s) => { if (c !== null) pts[k].candidate.push([t, c]); pts[k].stable.push([t, s]); };
+    add('incorrect_rate', rate(ca.incorrect, ca.graded), rate(st.incorrect, st.graded));
+    add('failure_rate', rate(ca.failed, ca.results), rate(st.failed, st.results));
+    add('processing_seconds', ca.processing_seconds_avg, st.processing_seconds_avg);
+    const crit = { min_samples: 10, min_graded: 5, max_incorrect_rate: 0.3, max_failure_rate: 0.1, max_processing_time_ratio: 2 };
+    const ready = ca.results >= crit.min_samples && ca.graded >= crit.min_graded;
+    const chk = (value, limit) => ({ value, limit, state: !ready || value === null ? 'waiting' : value > limit ? 'over' : 'ok' });
+    return { candidate: p.get('candidate'), stable: p.get('stable'), start: first, end: new Date().toISOString(), step_seconds: 10,
+      criteria: crit, now: { candidate: ca, stable: st }, series: JSON.parse(JSON.stringify(pts)),
+      judgement: { ready, incorrect_rate: chk(rate(ca.incorrect, ca.graded), 0.3), failure_rate: chk(rate(ca.failed, ca.results), 0.1),
+        processing_time_ratio: chk(ca.processing_seconds_avg / st.processing_seconds_avg, 2) } };
+  };
+}
+if (MOCK) MOCK['GET c/canary-metrics'] = mockCanary(q.get('mock') === 'rollback');
 // ID 고르기 목록 목업 (B GET /bundles 는 오래된 순, D GET /deployments 는 최신 순)
 if (MOCK) {
   const b = (bundle_id, status, model_id, created_at) => ({ bundle_id, status, model_id, list_id: 'list-v14', created_at });
@@ -313,6 +357,7 @@ if (MOCK && q.get('mock') === 'pending') {
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const seg = v => encodeURIComponent(v.trim());
+const fmtTime = t => (t ? String(t).replace('T', ' ').slice(0, 16) : '');   // YYYY-MM-DD HH:MM
 
 async function api(svc, method, path, body) {
   if (MOCK) {
@@ -320,7 +365,7 @@ async function api(svc, method, path, body) {
     const list = method === 'GET' && segs.length === 1 && ['bundles', 'deployments'].includes(segs[0]) ? '/list' : '';
     const key = `${method} ${svc}/${segs[0]}${list}${['diffs', 'validation', 'active', 'validations', 'deployment-recovery'].includes(segs.at(-1)) ? '/' + segs.at(-1) : ''}`;
     const m = MOCK[`${key}:${body && body.decision}`] || MOCK[key];
-    return typeof m === 'function' ? m(body) : m;
+    return typeof m === 'function' ? m(body, path) : m;
   }
   const opt = { method };
   if (body instanceof FormData) opt.body = body;
@@ -328,10 +373,14 @@ async function api(svc, method, path, body) {
   let res;
   try { res = await fetch(BASE[svc] + path, opt); }
   catch (e) {  // C 서버 자체에 닿지 못함. B·D 연결 실패는 C 가 503(SERVICE_UNAVAILABLE)으로 알려 준다
-    throw new Error(`C 서버(${C_URL || location.origin})에 연결하지 못했습니다. C 서버가 켜져 있는지, 파일로 열었다면 주소(?c=…)가 맞는지 확인하세요`);
+    throw new Error('서버에 연결하지 못했습니다');
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`${data.code || res.status}: ${data.message || res.statusText}`);  // 공통 에러 형식
+  if (!res.ok) {   // 공통 에러 형식. 화면에는 메시지만, 코드(CONFLICT 등)는 e.code 로 (explain·404 판단용)
+    const err = new Error(data.message || res.statusText || '요청 실패');
+    err.code = data.code || String(res.status);
+    throw err;
+  }
   return data;
 }
 
@@ -367,8 +416,17 @@ async function run(out, fn, again) {
   if (again && out.querySelector('[data-pending]')) poll(out, again, gen);
 }
 function need(input) {
-  if (!input.value.trim()) { input.focus(); throw new Error(`${input.getAttribute('aria-label') || input.placeholder}을(를) 입력하세요`); }
+  const verb = input.tagName === 'SELECT' ? '선택' : '입력';
+  if (!input.value.trim()) { input.focus(); throw new Error(`${input.getAttribute('aria-label') || input.placeholder}을(를) ${verb}하세요`); }
   return input.value.trim();
+}
+// 반입·배포 칸은 고르기 목록(select)이라 화면에는 설명만 보이고 ID 는 값으로만 쓴다.
+// 코드가 고른 값을 정할 때: 목록에 아직 없으면 임시 항목을 넣고 목록을 다시 읽어 설명으로 바꾼다
+function pick(id, value) {
+  const el = $(id);
+  if (![...el.options].some(o => o.value === value)) el.add(new Option('불러오는 중…', value));
+  el.value = value;
+  refreshPicker(id, true);
 }
 
 const tag = (text, cls = '') => `<span class="tag ${cls}">${esc(text)}</span>`;
@@ -376,24 +434,22 @@ const GOOD = ['APPROVED', 'validated', 'approved', 'active', 'completed', 'succe
 const BAD = ['REJECTED', 'rejected', 'validation_failed', 'rolled_back', 'failed', 'cancelled'];
 // 번들 상태 풀이 (validated 는 M3 게이트를 통과했고 승인을 기다리는 상태)
 // 검증 상태 풀이 (queued 는 검증 Job 이 행만 만들고 아직 처리를 시작하지 않은 상태)
-const NOTE = { queued: '대기 중', running: '검증 중',
-  candidate: '검증 전', validated: '게이트 통과', validation_failed: '게이트 차단', approved: '승인됨', rejected: '반려됨',
-  canary: '일부 트래픽 배포 중', active: '운영 중', cancelled: '취소됨', superseded: '새 번들로 대체됨' };
-const statusTag = s => tag(NOTE[s] ? `${s} · ${NOTE[s]}` : s ?? '-', GOOD.includes(s) ? 'ok' : BAD.includes(s) ? 'bad' : '');
-// 객체의 단순 값만 표로 (응답에 필드가 늘어도 화면을 고치지 않게)
-const kv = o => '<table>' + Object.entries(o).filter(([, v]) => v === null || typeof v !== 'object')
-  .map(([k, v]) => `<tr><th>${esc(k)}</th><td>${k === 'status' ? statusTag(v) : esc(v)}</td></tr>`).join('') + '</table>';
+// 화면에는 한국어 이름만 (상태 코드는 보여 주지 않는다)
+const NOTE = { queued: '대기 중', running: '검증 중', completed: '완료', failed: '실행 오류',
+  APPROVED: '반입 완료', REJECTED: '반입 거부',
+  candidate: '검증 전', validated: '승인 조건 충족', validation_failed: '승인 조건 미충족', approved: '승인됨', rejected: '반려됨',
+  canary: '카나리 배포 중', active: '운영 중', cancelled: '취소됨', superseded: '새 번들로 대체됨' };
+const statusTag = s => tag(NOTE[s] || s || '-', GOOD.includes(s) ? 'ok' : BAD.includes(s) ? 'bad' : '');
 
 // 현재 운영 번들: B 의 active(전체 트래픽)와 canary(일부 트래픽 배포 중). 화면을 열 때, 승인·롤백 뒤에 다시 읽는다
 function bundleRow(name, b) {
   if (!b) return `<tr><th>${name}</th><td class="muted">없음</td></tr>`;
-  return `<tr><th>${name}</th><td><b>${esc(b.bundle_id)}</b> ${statusTag(b.status)}
-    <span class="muted">모델 ${esc(b.model_id)} · 리스트 ${esc(b.list_id)}${b.created_at ? ` · 등록 ${esc(b.created_at)}` : ''}</span></td></tr>`;
+  return `<tr><th>${name}</th><td><b>${esc(b.bundle_id)}</b>
+    <span class="muted">모델 ${esc(b.model_id)} · 리스트 ${esc(b.list_id)}${b.created_at ? ` · 등록 ${esc(fmtTime(b.created_at))}` : ''}</span></td></tr>`;
 }
 async function showActive() {
   const r = await api('b', 'GET', '/bundles/active');
-  return `<table>${bundleRow('운영 중 (active)', r.active)}${bundleRow('카나리 (canary)', r.canary)}</table>
-    ${!r.active && !r.canary ? '<p class="muted">B 에 운영 중인 번들이 없음</p>' : ''}`;
+  return `<table>${bundleRow('운영 중', r.active)}${bundleRow('카나리 배포 중', r.canary)}</table>`;
 }
 const refreshActive = () => run($('activeOut'), showActive);
 $('btnActive').onclick = refreshActive;
@@ -403,7 +459,7 @@ refreshActive();
 async function showImport() {
   const id = need($('importId')), r = await api('b', 'GET', `/imports/${seg(id)}`);
   rememberImport({ import_id: id, filename: r.filename, status: r.status, bundle_id: r.bundle_id });
-  if (!r.status) return '<p class="muted">처리 중 (B 가 202 로 답함). 잠시 뒤 다시 조회하세요</p>';
+  if (!r.status) return `<p>${tag('처리 중')}</p>`;
   if (r.bundle_id) {
     $('bundleId').value = r.bundle_id;
     loadBundle(r.bundle_id);
@@ -417,8 +473,9 @@ $('btnUpload').onclick = () => run($('importOut'), async () => {
   if (!file) throw new Error('ZIP 파일을 선택하세요');
   const form = new FormData();
   form.append('package', file);
-  $('importId').value = (await api('b', 'POST', '/imports', form)).import_id;
-  rememberImport({ import_id: $('importId').value, filename: file.name });
+  const importId = (await api('b', 'POST', '/imports', form)).import_id;
+  rememberImport({ import_id: importId, filename: file.name });
+  pick('importId', importId);
   return showImport();
 });
 
@@ -456,31 +513,13 @@ $('recoverOk').onchange = () => lock($('btnRecover'), !!CUR && CUR.recoverOk && 
 // 배포 요청 상태 (B 가 D 에 보낸 요청이 어떻게 됐는지)
 function attemptHtml(b, a) {
   if (!a) return '';
-  const when = `<span class="muted">${esc(a.changed_at)} · ${esc(a.actor)}</span>`;
+  const when = `<span class="muted">${esc(fmtTime(a.changed_at))} · ${esc(a.actor)}</span>`;
   const reason = a.reason ? `<p class="muted">사유: ${esc(a.reason)}</p>` : '';
-  const again = b.status === 'approved';   // 다시 승인할 수 있는 상태
-  let body;
-  if (a.state === 'accepted') {
-    body = `<p>${tag('D 접수됨', 'ok')} 배포 ID <b>${esc(a.deployment_id)}</b> ${when} <button type="button" class="link" data-goto="deploy">배포 탭에서 보기</button></p>`;
-  } else if (a.state === 'pending') {
-    body = `<p>${tag('D 접수 여부 모름', 'bad')} ${when}</p>
-      <p>B 가 D 에 배포 요청을 보냈지만 답을 받지 못했습니다. 이 번들은 배포가 잠겼고, 그동안 다른 번들도 배포할 수 없습니다.</p>
-      <ol class="note">
-        <li>먼저 <b>승인</b>을 다시 누릅니다. B 는 새 요청을 보내지 않고 D 에 접수됐는지만 다시 확인합니다.</li>
-        <li>그래도 풀리지 않으면 D 담당자와 D 에 이 번들의 배포가 없는지 확인합니다.</li>
-        <li>없으면 아래 확인 칸을 체크하고 <b>배포 잠금 풀기</b>를 누릅니다. 잠금만 풀리고 배포는 다시 승인해야 합니다.</li>
-      </ol>`;
-  } else if (a.state === 'failed') {
-    body = `<p>${tag(a.recovery ? '잠금 풀림' : 'D 에 보내지 못함', 'bad')} ${when}</p>${reason}
-      <p class="muted">${a.recovery ? '운영자가 D 에 요청이 없음을 확인하고 잠금을 풀었습니다.' : '요청이 D 에 닿기 전에 실패해서 중복 배포 걱정은 없습니다.'}
-      ${again ? ' 원인을 확인한 뒤 <b>승인</b>을 다시 누르면 새로 요청합니다.' : ''}</p>`;
-  } else if (a.state === 'rejected') {
-    body = `<p>${tag('D 가 거절함', 'bad')} ${when}</p>${reason}
-      <p class="muted">D 가 요청을 받지 않았습니다.${again ? ' 원인을 고친 뒤 <b>승인</b>을 다시 누르면 새로 요청합니다.' : ''}</p>`;
-  } else {
-    body = `<p>${tag(a.state || '알 수 없음')} ${when}</p>${reason}`;
-  }
-  return `<h3>배포 요청 (B → D)</h3>${body}`;
+  const STATE = { accepted: ['접수됨', 'ok'], pending: ['응답 없음 · 배포 잠김', 'bad'],
+    failed: [a.recovery ? '잠금 풀림' : '요청 실패', 'bad'], rejected: ['거절됨', 'bad'] };
+  const [text, cls] = STATE[a.state] || ['알 수 없음', ''];
+  const link = a.state === 'accepted' ? ' <button type="button" class="link" data-goto="deploy">배포 탭에서 보기</button>' : '';
+  return `<h3>배포 요청</h3><p>${tag(text, cls)} ${when}${link}</p>${a.state === 'accepted' ? '' : reason}`;
 }
 
 async function showBundle(id) {
@@ -491,9 +530,14 @@ async function showBundle(id) {
   setApprovalButtons(b, vRes.status === 'fulfilled' ? vRes.value : null);
   // 배포 요청이 받아들여졌으면 배포 ID 를 배포 탭 칸에 채운다
   const dep = (b.history || []).map(h => h.deployment_request).filter(d => d && d.state === 'accepted' && d.deployment_id).at(-1);
-  if (dep) $('deployId').value = dep.deployment_id;
-  return `${kv(b)}
-    <table><tr><th>모델 파일</th><td>${esc(b.model && b.model.uri)}</td></tr><tr><th>리스트 파일</th><td>${esc(b.list && b.list.uri)}</td></tr></table>
+  if (dep) pick('deployId', dep.deployment_id);
+  return `<table>
+      <tr><th>번들</th><td><b>${esc(b.bundle_id)}</b> ${statusTag(b.status)}</td></tr>
+      <tr><th>모델</th><td>${esc(b.model_id)}</td></tr>
+      <tr><th>제재 리스트</th><td>${esc(b.list_id)}</td></tr>
+      <tr><th>비교 대상</th><td>${esc(b.base_bundle_id || '-')}</td></tr>
+      <tr><th>등록</th><td>${esc(fmtTime(b.created_at))}</td></tr>
+    </table>
     ${attemptHtml(b, a)}
     ${await validationOrError(vRes, b)}`;
 }
@@ -504,7 +548,7 @@ function loadBundle(rawId) {
 $('btnBundle').onclick = () => loadBundle();
 async function validationOrError(vRes, b) {
   if (vRes.status === 'rejected') {
-    if (/^(NOT_FOUND|404)\b/.test(vRes.reason.message)) {
+    if (['NOT_FOUND', '404'].includes(vRes.reason.code)) {
       // 기준 번들이 있는 candidate 번들은 B 가 자동으로 검증을 시작하므로, 등록 직후 404 여도 계속 조회한다
       if (b && b.status === 'candidate' && b.base_bundle_id) {
         return `<h3>검증</h3><p class="muted">${statusTag('queued')} 검증 시작 대기 중…</p>${PENDING}`;
@@ -517,9 +561,9 @@ async function validationOrError(vRes, b) {
 }
 // B 의 게이트 판정 (정확도 기준 이상 + Replay 전체 처리면 통과)
 function gateHtml(gate) {
-  if (!gate) return '<h3>게이트 (B)</h3><p class="muted">판정 전</p>';
+  if (!gate) return '<h3>승인 조건</h3><p class="muted">판정 전</p>';
   const ok = gate.decision === 'passed', p = gate.policy || {};
-  return `<h3>게이트 (B)</h3><p>${tag(ok ? '통과 · 승인 가능' : '차단', ok ? 'ok' : 'bad')} ${esc((gate.reasons || []).join(' · '))}</p>
+  return `<h3>승인 조건</h3><p>${tag(ok ? '충족 · 승인 가능' : '미충족', ok ? 'ok' : 'bad')} ${esc((gate.reasons || []).join(' · '))}</p>
     <p class="muted">기준: 정확도 ${esc(p.min_accuracy)} 이상${p.require_complete_replay ? ', Replay 전체 처리' : ''}</p>`;
 }
 // 진행 중인 검증: 상태·시각·처리 건수는 C 의 검증 행에서 읽는다 (B 는 끝난 결과만 받는다)
@@ -558,14 +602,13 @@ function stageRow(stage, name, p, vid) {
   return `<div class="stage" data-stage="${stage}"><span>${name}</span>${body.startsWith('<div') ? body : `${body}<span></span>`}</div>`;
 }
 const staleText = p => p && secondsSince(p.updated_at) > STALE_SEC
-  ? `${duration(secondsSince(p.updated_at))} 동안 진행 기록이 없음. 검증 Job 이 멈췄을 수 있습니다` : '';
+  ? `${duration(secondsSince(p.updated_at))} 동안 진행 없음` : '';
 const liveKey = (v, c) => `${v.status}|${c && c.progress ? c.progress.stage : '-'}`;
 function liveInner(v, c) {
-  if (v.status === 'queued') return `<p>${statusTag('queued')} 검증 Job 이 시작되기를 기다림${elapsed(v.created_at)}</p>`;
+  if (v.status === 'queued') return `<p>${statusTag('queued')}${elapsed(v.created_at)}</p>`;
   const p = c && c.progress;
   return `<p>${statusTag('running')} ${p ? `${STAGES.find(([k]) => k === p.stage)[1].slice(2)} 처리 중` : '골든셋과 Replay 처리 중'}${elapsed(c && (c.started_at || c.created_at))}</p>
     ${STAGES.map(([k, name]) => stageRow(k, name, p, v.validation_id)).join('')}
-    ${p && p.stage === 'golden' ? '<p class="muted">골든셋은 운영·후보 번들로 한 번씩 처리하므로 전체 건수가 골든셋의 2배입니다</p>' : ''}
     <p class="err" data-stale>${staleText(p)}</p>`;
 }
 const announceText = (v, c) => v.status === 'queued' ? '검증 대기 중'
@@ -610,10 +653,9 @@ const RULE_LABELS = {
   low_confidence: 'OCR 신뢰도 낮음', doc_conflict: 'Invoice·B/L 불일치',
   missing_field: '필드 못 읽음', processing_failed: '처리 실패',
 };
-const clsTag = c => !c ? '-' : tag(CLASS_LABELS[c] ? `${c} · ${CLASS_LABELS[c]}` : c,
-  c === 'PASS_CANDIDATE' ? 'ok' : c === 'HIGH_RISK_HOLD' ? 'bad' : '');
-const fieldName = f => !f ? '-' : (FIELD_LABELS[f] ? `${FIELD_LABELS[f]} (${f})` : f);
-const ruleName = r => !r ? '-' : (RULE_LABELS[r] ? `${RULE_LABELS[r]} (${r})` : r);
+const clsTag = c => !c ? '-' : tag(CLASS_LABELS[c] || c, c === 'PASS_CANDIDATE' ? 'ok' : c === 'HIGH_RISK_HOLD' ? 'bad' : '');
+const fieldName = f => !f ? '-' : (FIELD_LABELS[f] || f);
+const ruleName = r => !r ? '-' : (RULE_LABELS[r] || r);
 const valCell = v => v === null || v === undefined || v === '' ? '<span class="muted">(없음)</span>' : `<span class="mono">${esc(v)}</span>`;
 
 let DIFFS = [];      // 현재 화면에 그린 달라진 거래 목록 (상세 모달에서 인덱스로 참조)
@@ -625,7 +667,7 @@ function reasonKey(r) {
 
 function reasonsHtml(reasons, otherReasons, mode) {
   const rs = reasons || [];
-  if (!rs.length) return '<p class="muted" style="margin:6px 0">판정 근거 없음 (일치·경고 규칙에 걸리지 않음)</p>';
+  if (!rs.length) return '<p class="muted" style="margin:6px 0">판정 근거 없음</p>';
   const otherKeys = new Set((otherReasons || []).map(reasonKey));
   return `<table><tr><th>변화</th><th>규칙</th><th>분류</th><th>필드</th><th>추출 값</th><th>매칭 대상</th><th>점수</th></tr>${rs.map(r => {
     const same = otherKeys.has(reasonKey(r));
@@ -668,7 +710,7 @@ function openDiffDetail(idx) {
     <h3>바뀐 추출 필드 (${fc.length}건)</h3>
     ${fc.length ? `<table><tr><th>필드</th><th>이전 값 (${esc(bBundle)})</th><th>후보 값 (${esc(aBundle)})</th></tr>${fc.map(f =>
       `<tr><td>${esc(fieldName(f.field))}</td><td>${valCell(f.before)}</td><td>${valCell(f.after)}</td></tr>`).join('')}</table>`
-      : '<p class="muted">바뀐 추출 필드 없음 (추출 텍스트는 같고 제재 리스트 또는 판정 근거만 달라짐)</p>'}
+      : '<p class="muted">바뀐 추출 필드 없음</p>'}
     <h3>이전 판정 근거 (${esc(bBundle)} · ${((bSide.reasons) || []).length}건)</h3>
     ${reasonsHtml(bSide.reasons, aSide.reasons, 'before')}
     <h3>후보 판정 근거 (${esc(aBundle)} · ${((aSide.reasons) || []).length}건)</h3>
@@ -698,27 +740,23 @@ async function showValidation(v) {
     try { c = await api('c', 'GET', `/validations/${seg(v.validation_id)}`); }
     catch (e) {
       // 검증 Job 이 C 에 행을 만들기 전(404)이면 정상 대기 상태로 본다
-      if (!/^(NOT_FOUND|404)\b/.test(e.message)) cErr = `진행 상황 조회 실패 (C): ${e.message}`;
+      if (!['NOT_FOUND', '404'].includes(e.code)) cErr = `진행 상황 조회 실패: ${e.message}`;
     }
     if (c && c.status !== 'queued' && c.status !== 'running') c = null;  // C 에서는 이미 끝남: B 가 결과를 받으면 다음 조회에 반영된다
     const now = c ? { ...v, status: c.status, created_at: c.created_at } : v;
     LIVE = { vid: v.validation_id, v: now, c, cErr };
     // data-live 칸 안의 잦은 변화(경과 시간 등)는 읽지 않는다(aria-live=off). 단계가 바뀔 때만 data-announce 로 알린다
-    return `<h3>검증 ${esc(v.validation_id)}</h3><p class="muted">기준 ${esc(v.baseline_bundle_id)} → 후보 ${esc(v.bundle_id)}</p>
+    return `<h3>검증</h3><p class="muted">운영 ${esc(v.baseline_bundle_id)} → 후보 ${esc(v.bundle_id)}</p>
       <div data-live="${esc(v.validation_id)}" data-key="${esc(liveKey(now, c))}" aria-live="off">${liveInner(now, c)}</div>
       <p class="sr-only" data-announce aria-live="polite"></p><p class="muted" data-cerr>${esc(cErr)}</p>${PENDING}`;
   }
-  const head = `<h3>검증 ${esc(v.validation_id)}</h3><p>${statusTag(v.status)} 기준 ${esc(v.baseline_bundle_id)} → 후보 ${esc(v.bundle_id)}</p>`;
-  if (v.status === 'failed') {   // 실행 오류 (게이트 불합격과 다르다: 그건 completed + 번들 validation_failed)
-    return `${head}<p class="err">실행 오류: ${esc(v.error)}</p>
-      <p class="muted">검증 Job 이 끝까지 돌지 못했습니다. 원인을 고친 뒤 아래 <b>다시 검증</b>을 누르면 새 검증을 시작합니다 (후보(candidate) 번들만).</p>
-      ${gateHtml(v.gate)}`;
-  }
+  const head = `<h3>검증</h3><p>${statusTag(v.status)} 운영 ${esc(v.baseline_bundle_id)} → 후보 ${esc(v.bundle_id)}</p>`;
+  if (v.status === 'failed') return head + gateHtml(v.gate);   // 실행 오류 (승인 조건 미충족과 다르다: 그건 completed + 번들 validation_failed)
   const g = v.result && v.result.golden, rp = v.result && v.result.replay;
   if (!g || !rp) return head + gateHtml(v.gate);
   let diffs, diffErr = '';
   try { diffs = (await api('c', 'GET', `/validations/${seg(v.validation_id)}/diffs?limit=200`)).items || []; }
-  catch (e) { diffs = []; diffErr = `<p class="err">달라진 거래 조회 실패 (C): ${esc(e.message)}</p>`; }
+  catch (e) { diffs = []; diffErr = `<p class="err">달라진 거래 조회 실패: ${esc(e.message)}</p>`; }
   DIFFS = diffs;
   DIFF_META = { validation_id: v.validation_id, baseline_bundle_id: v.baseline_bundle_id, bundle_id: v.bundle_id };
   return `${head}${gateHtml(v.gate)}
@@ -734,22 +772,19 @@ const decide = async decision => {
   let sent = false, started = false;
   await run($('approvalOut'), async () => {
     const body = { bundle_id: need($('bundleId')), decision, actor: need($('actor')), reason: need($('reason')) };
-    const ask = decision === 'approve' ? `번들 ${body.bundle_id}을(를) 승인할까요?\n승인하면 D 에 배포가 바로 요청됩니다` : `번들 ${body.bundle_id}을(를) 반려할까요?`;
+    const ask = decision === 'approve' ? `번들 ${body.bundle_id}을(를) 승인할까요?\n승인하면 배포가 바로 시작됩니다` : `번들 ${body.bundle_id}을(를) 반려할까요?`;
     if (!confirm(ask)) return '';
     const r = await api('b', 'POST', '/approvals', body);
     sent = true;
-    if (decision === 'reject') return `${tag('반려됨', 'bad')} <span class="muted">${esc(r.from)} → ${esc(r.to)}</span>`;
+    if (decision === 'reject') return tag('반려됨', 'bad');
     if (r.replacement_bundle_id) {
       $('bundleId').value = r.replacement_bundle_id;
-      return `${tag('배포 안 됨', 'bad')} <span class="muted">운영 번들이 바뀌어 이 번들은 ${esc(r.status)} 처리됨</span>
-      <p>대체 번들 <b>${esc(r.replacement_bundle_id)}</b> 이(가) 만들어짐. 다시 검증하고 승인해야 함</p>`;
+      return `${tag('배포 안 됨', 'bad')} 대체 번들 <b>${esc(r.replacement_bundle_id)}</b> 생성 · 다시 검증 필요`;
     }
-    if (r.status !== 'canary' && r.status !== 'active') {
-      return `${tag('배포 시작 안 됨', 'bad')} <span class="muted">번들 상태가 ${statusTag(r.status)} 이므로 새 배포가 시작되지 않았습니다${r.deployment_id ? ` (기존 배포 ID ${esc(r.deployment_id)})` : ''}</span>`;
-    }
-    $('deployId').value = r.deployment_id;
+    if (r.status !== 'canary' && r.status !== 'active') return `${tag('배포 시작 안 됨', 'bad')} ${statusTag(r.status)}`;
+    pick('deployId', r.deployment_id);
     started = true;
-    return `${tag('승인됨', 'ok')} 배포 요청함 · 배포 ID <b>${esc(r.deployment_id)}</b> <span class="muted">번들 상태 ${esc(r.status)}</span> <button type="button" class="link" data-goto="deploy">배포 탭에서 진행 보기</button>`;
+    return `${tag('승인됨 · 배포 시작', 'ok')} <button type="button" class="link" data-goto="deploy">배포 탭에서 보기</button>`;
   });
   if (sent) { $('btnBundle').click(); refreshActive(); }  // 버튼 잠금이 풀린 뒤에 번들·운영 번들을 다시 조회
   if (started) followDeploy();   // canary 단계·감시 결과를 자동 조회로 따라간다
@@ -757,10 +792,9 @@ const decide = async decision => {
 $('btnApprove').onclick = () => decide('approve');
 $('btnReject').onclick = () => decide('reject');
 
-// B 의 409·503 에 이 동작에서의 뜻을 붙인다. 원래 메시지도 괄호로 남긴다
+// B 의 409·503 을 이 동작에서의 뜻으로 바꿔 보여 준다 (코드는 e.code)
 function explain(e, notes) {
-  const note = notes[e.message.split(':')[0]];
-  return note ? new Error(`${note} (${e.message})`) : e;
+  return notes[e.code] ? new Error(notes[e.code]) : e;
 }
 // 버튼 동작 뒤에 번들(과 운영 번들)을 다시 조회한다. 버튼 잠금이 풀린 뒤에 부른다
 async function act(fn, after) {
@@ -772,27 +806,26 @@ async function act(fn, after) {
 // 다시 검증 (B-1): 실행 오류로 끝난 후보의 검증을 새로 시작. 시작되면 번들 조회가 진행 막대를 따라간다
 $('btnRetry').onclick = () => act(async () => {
   const id = need($('bundleId')), actor = need($('actor')), reason = need($('reason'));
-  if (!confirm(`번들 ${id}의 검증을 다시 실행할까요?\n골든셋과 Replay 를 처음부터 다시 돌립니다`)) return '';
-  const r = await api('b', 'POST', `/bundles/${seg(id)}/validations`, { actor, reason }).catch(e => { throw explain(e, {
-    CONFLICT: '다시 검증할 수 없음: 진행 중인 검증이 있거나, 실행 오류가 아닌 게이트 불합격입니다',
-    SERVICE_UNAVAILABLE: '이전 검증 Job 상태를 확인하지 못해 시작하지 않았습니다. 잠시 뒤 다시 누르세요' }); });
-  return `${tag('다시 검증 시작', 'ok')} 새 검증 <b>${esc(r.validation_id)}</b> ${statusTag(r.status)}`;
+  if (!confirm(`번들 ${id}의 검증을 다시 실행할까요?`)) return '';
+  await api('b', 'POST', `/bundles/${seg(id)}/validations`, { actor, reason }).catch(e => { throw explain(e, {
+    CONFLICT: '다시 검증할 수 없음: 진행 중인 검증이 있거나 승인 조건 미충족',
+    SERVICE_UNAVAILABLE: '다시 검증을 시작하지 못했습니다. 잠시 뒤 다시 시도하세요' }); });
+  return tag('다시 검증 시작', 'ok');
 });
 
 // 배포 잠금 풀기 (B-3): pending 요청을 운영자 확인으로 failed 로 닫는다. 배포는 하지 않는다
 $('btnRecover').onclick = () => act(async () => {
   const id = need($('bundleId')), actor = need($('actor')), reason = need($('reason'));
   const a = CUR && CUR.bundle_id === id && CUR.attempt;
-  if (!a || a.state !== 'pending') throw new Error('번들을 다시 조회하세요 (잠긴 배포 요청이 없음)');
-  if (!$('recoverOk').checked) throw new Error('D 에 요청이 없음을 확인했다는 칸을 체크하세요');
-  if (!confirm(`번들 ${id}의 배포 잠금을 풀까요?\n요청 시각 ${a.changed_at}\nD 에 이 번들의 배포가 없음을 확인한 경우에만 누르세요. 배포는 다시 승인해야 합니다`)) return '';
-  const r = await api('b', 'POST', `/bundles/${seg(id)}/deployment-recovery`, {
+  if (!a || a.state !== 'pending') throw new Error('잠긴 배포 요청이 없습니다');
+  if (!$('recoverOk').checked) throw new Error('확인 칸을 체크하세요');
+  if (!confirm(`번들 ${id}의 배포 잠금을 풀까요?\n요청 시각 ${fmtTime(a.changed_at)}`)) return '';
+  await api('b', 'POST', `/bundles/${seg(id)}/deployment-recovery`, {
     actor, reason, expected_changed_at: a.changed_at, confirmed_not_received: true,
   }).catch(e => { throw explain(e, {
-    CONFLICT: '잠금을 풀지 않음: 그 사이 배포 요청 기록이 바뀌었거나 D 에 이 번들의 배포가 있습니다. 번들을 다시 조회하세요',
-    SERVICE_UNAVAILABLE: '잠금을 풀지 않음: B 가 D 의 배포 목록을 확인하지 못했습니다' }); });
-  return `${tag('잠금 풀림', 'ok')} 번들 ${esc(r.bundle_id)} ${statusTag(r.status)} <span class="muted">요청 기록 ${esc(r.request_state)}</span>
-    <p>자동으로 배포하지 않습니다. 배포하려면 <b>승인</b>을 다시 누르세요</p>`;
+    CONFLICT: '잠금을 풀지 않음: 요청 기록이 바뀌었거나 이미 배포가 있습니다',
+    SERVICE_UNAVAILABLE: '잠금을 풀지 않음: 배포 목록을 확인하지 못했습니다' }); });
+  return tag('잠금 풀림', 'ok');
 }, refreshActive);
 
 // 배포 탭: 배포 상태·롤백 (D PR #30: canary 동안 지표 감시, 기준을 넘으면 D 가 스스로 롤백)
@@ -800,8 +833,8 @@ $('btnRecover').onclick = () => act(async () => {
 //          analysis: {result, checks:[{step_index, weight, result}], message, registry_sync, registry_change, rollback, initial}}
 // Argo 가 감시 실패로 멈추면 실패한 단계는 checks 에 들어오지 않는다 → 단계 상태는 step_index·status 로 정한다
 const DEP_RUNNING = ['pending', 'progressing'];
-const DEP_NOTE = { pending: '시작 대기', progressing: 'canary 진행 중', succeeded: '전체 반영', rolled_back: '롤백됨', failed: '실패' };
-const depTag = s => tag(DEP_NOTE[s] ? `${s} · ${DEP_NOTE[s]}` : s ?? '-', s === 'succeeded' ? 'ok' : ['rolled_back', 'failed'].includes(s) ? 'bad' : '');
+const DEP_NOTE = { pending: '시작 대기', progressing: '카나리 배포 중', succeeded: '전체 반영', rolled_back: '롤백됨', failed: '실패' };
+const depTag = s => tag(DEP_NOTE[s] || s || '-', s === 'succeeded' ? 'ok' : ['rolled_back', 'failed'].includes(s) ? 'bad' : '');
 const DEP_LAST = new Map();   // 배포 ID -> 마지막으로 본 status (진행 중 → 끝으로 바뀐 순간을 알려고)
 
 // D-1·D-2: 단계마다 상태 하나 (통과·진행 중·중단·대기)
@@ -827,35 +860,180 @@ function stepsHtml(d) {
   // 진행 막대 없이 지금 비율만 한 줄로 (단계별 비율은 아래 표)
   const w = Math.max(0, Math.min(100, Number(d.weight) || 0));
   return `<p>후보 트래픽 <b>${w}%</b> <span class="muted">→ ${esc(d.bundle_id)} · 나머지 → ${esc(d.previous_bundle_id)}</span></p>
-    <table><tr><th>단계</th><th>후보 트래픽</th><th>감시 결과</th></tr>${rows}</table>
-    <p class="muted">단계마다 후보 번들의 처리 시간·처리 실패율을 운영 번들과 비교합니다. 기준값은 A 차트의 <span class="mono">analysis</span> 값에서 정합니다.</p>`;
+    <table><tr><th>단계</th><th>후보 트래픽</th><th>감시 결과</th></tr>${rows}</table>`;
 }
-// D-3: 끝난 배포가 왜 그렇게 끝났는지
+
+// D-5: canary 감시 (판단 시작 조건 + 지표 3개를 후보·운영 나란히). 값은 C 의 GET /canary-metrics (Prometheus)
+const pct = v => (v === null || v === undefined ? '-' : `${(v * 100).toFixed(v > 0 && v < 0.1 ? 1 : 0)}%`);
+const sec = v => (v === null || v === undefined ? '-' : `${v.toFixed(1)}초`);
+const cnt = v => (v === null || v === undefined ? 0 : Math.round(v));
+const JUDGE = { waiting: ['판단 전', ''], ok: ['기준 안', 'ok'], over: ['기준 초과', 'bad'] };
+function countRow(name, have, need) {
+  const p = need ? Math.min(100, (have / need) * 100) : 100;
+  return `<div class="stage"><span>${name}</span>
+    <div class="bar" role="progressbar" aria-label="${name}" aria-valuemin="0" aria-valuemax="${need}" aria-valuenow="${Math.min(have, need)}"><div class="fill" style="width:${p}%"></div></div>
+    <span class="info">${have} / ${need}건 ${have >= need ? tag('충분', 'ok') : ''}</span></div>`;
+}
+function judgeHtml(m, d) {
+  const c = m.now.candidate, s = m.now.stable, j = m.judgement, k = m.criteria;
+  const results = cnt(c.results), graded = cnt(c.graded);
+  const judge = x => tag(...JUDGE[x.state]);
+  const rate = (a, b) => (b ? a / b : null);
+  const ratio = j.processing_time_ratio.value;
+  let wait = '';
+  if (!j.ready && DEP_RUNNING.includes(d.status)) {
+    const lack = [results < k.min_samples ? `후보 판정 ${k.min_samples - results}건` : '', graded < k.min_graded ? `채점 ${k.min_graded - graded}건` : ''].filter(Boolean);
+    wait = `<p>${tag('판단 대기')} ${esc(lack.join(' · '))} 부족</p>`;
+  }
+  return `<h3>감시 판단</h3>
+    ${countRow('후보 판정', results, k.min_samples)}
+    ${countRow('담당자 채점', graded, k.min_graded)}
+    ${wait}
+    <table><tr><th>지표</th><th class="num">후보 ${esc(m.candidate)}</th><th class="num">운영 ${esc(m.stable)}</th><th>기준</th><th>판단</th></tr>
+      <tr><td>오판율</td><td class="num">${pct(j.incorrect_rate.value)} <span class="muted">(${graded}건 중 틀림 ${cnt(c.incorrect)})</span></td>
+        <td class="num">${pct(rate(s.incorrect || 0, s.graded))} <span class="muted">(${cnt(s.graded)}건)</span></td><td>${pct(k.max_incorrect_rate)} 이하</td><td>${judge(j.incorrect_rate)}</td></tr>
+      <tr><td>처리 실패율</td><td class="num">${pct(j.failure_rate.value)} <span class="muted">(${results}건 중 ${cnt(c.failed)})</span></td>
+        <td class="num">${pct(rate(s.failed || 0, s.results))} <span class="muted">(${cnt(s.results)}건)</span></td><td>${pct(k.max_failure_rate)} 이하</td><td>${judge(j.failure_rate)}</td></tr>
+      <tr><td>처리 시간 평균</td><td class="num">${sec(c.processing_seconds_avg)}${ratio !== null ? ` <span class="muted">(운영의 ${ratio.toFixed(2)}배)</span>` : ''}</td>
+        <td class="num">${sec(s.processing_seconds_avg)}</td><td>운영의 ${esc(k.max_processing_time_ratio)}배 이하</td><td>${judge(j.processing_time_ratio)}</td></tr>
+    </table>`;
+}
+
+// 선 그래프 (외부 라이브러리 없이 SVG). 마우스를 올리면 그 시각의 후보·운영·기준 값을 보여 준다
+const CHARTS = new Map();   // 그래프 ID -> 그린 데이터 (마우스 위치 → 값 찾기)
+// 그래프 그림 폭 = 화면에 실제로 그려질 폭 (화면을 넓게 써도 글자가 커지지 않게). 줄에 셋, 좁으면 하나 (.charts 와 같게)
+const CH = 160, PAD = { l: 40, r: 36, t: 10, b: 20 };
+function chartWidth() {
+  const w = $('deployOut').clientWidth;
+  if (!w) return 300;                                       // 탭이 숨어 있으면 기본값 (보일 때 다시 그려진다)
+  return Math.round(window.innerWidth > 760 ? (w - 20) / 3 - 22 : Math.min(w, 440) - 22);   // 22 = 카드 안쪽 여백·테두리
+}
+const hhmm = t => new Date(t * 1000).toTimeString().slice(0, 5);
+function niceMax(v, cap) {
+  if (!(v > 0)) return cap || 1;
+  const e = 10 ** Math.floor(Math.log10(v)), f = v / e;
+  const nice = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(s => f <= s) * e;
+  return cap ? Math.min(nice, cap) : nice;
+}
+// lines: [{name, short, color, key, pts:[[t, v]...]}], 기준선은 ref: true 에 pts 또는 value(그래프 전체 폭에 가로선)
+// cap: 비율 그래프는 1(=100%)을 넘겨 그리지 않는다
+function chartHtml(id, title, lines, fmt, t0, t1, cap) {
+  if (!lines.some(l => l.pts && l.pts.length && !l.ref)) {
+    return `<div class="chart"><h4>${esc(title)}</h4><div class="empty muted">아직 값 없음</div></div>`;
+  }
+  const CW = Math.max(240, chartWidth());
+  const data = lines.flatMap(l => l.pts || []), ts = data.map(p => p[0]);
+  const x0 = Math.min(t0, ...ts), x1 = Math.max(t1, ...ts, x0 + 1);
+  lines = lines.map(l => (l.value === undefined ? l : { ...l, pts: [[x0, l.value], [x1, l.value]] }));
+  const yMax = niceMax(Math.max(...lines.flatMap(l => l.pts).map(p => p[1])) * 1.1, cap);
+  const X = t => PAD.l + ((t - x0) / (x1 - x0)) * (CW - PAD.l - PAD.r);
+  const Y = v => CH - PAD.b - (v / yMax) * (CH - PAD.t - PAD.b);
+  const grid = [0, yMax / 2, yMax].map(v => `<line x1="${PAD.l}" x2="${CW - PAD.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" stroke-width="1"/>
+    <text x="${PAD.l - 4}" y="${Y(v) + 3}" text-anchor="end" font-size="11" fill="var(--muted)">${esc(fmt(v))}</text>`).join('');
+  const axis = `<text x="${PAD.l}" y="${CH - 4}" font-size="11" fill="var(--muted)">${hhmm(x0)}</text>
+    <text x="${CW - PAD.r}" y="${CH - 4}" text-anchor="end" font-size="11" fill="var(--muted)">${hhmm(x1)}</text>`;
+  const ends = [];
+  const marks = lines.filter(l => l.pts.length && (!l.ref || l.pts.length > 1)).map(l => {
+    const d = l.pts.map((p, i) => `${i ? 'L' : 'M'}${X(p[0]).toFixed(1)},${Y(Math.min(p[1], yMax)).toFixed(1)}`).join('');
+    const last = l.pts.at(-1);
+    ends.push({ y: Y(Math.min(last[1], yMax)), x: X(last[0]), label: l.short });
+    const dot = l.pts.length === 1 && !l.ref ? `<circle cx="${X(last[0])}" cy="${Y(last[1])}" r="4" fill="${l.color}" stroke="var(--panel)" stroke-width="2"/>` : '';
+    return `<path d="${d}" fill="none" stroke="${l.color}" stroke-width="${l.ref ? 1.5 : 2}" stroke-linejoin="round" stroke-linecap="round"${l.ref ? ' stroke-dasharray="4 3"' : ''}/>${dot}`;
+  }).join('');
+  // 선 끝 이름표 (겹치면 위아래로 벌린다). 글자색은 본문 색, 선 색은 범례가 알려 준다
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 10) ends[i].y = ends[i - 1].y + 10;
+  const labels = ends.map(e => `<text x="${Math.min(e.x, CW - PAD.r) + 4}" y="${e.y + 3}" font-size="11" fill="var(--muted)">${esc(e.label)}</text>`).join('');
+  CHARTS.set(id, { lines, fmt, X, Y, x0, x1, CW });
+  return `<div class="chart"><h4>${esc(title)}</h4>
+    <svg viewBox="0 0 ${CW} ${CH}" data-chart="${id}" role="img" aria-label="${esc(title)} 추이 (값은 위 표)">
+      ${grid}${axis}${marks}${labels}<line class="cross" y1="${PAD.t}" y2="${CH - PAD.b}" stroke="var(--muted)" stroke-width="1" visibility="hidden"/>
+      <rect x="${PAD.l}" y="0" width="${CW - PAD.l - PAD.r}" height="${CH}" fill="transparent"/></svg>
+    <div class="tip" hidden></div></div>`;
+}
+function nearest(pts, t, tol) {
+  let best = null;
+  for (const p of pts) if (Math.abs(p[0] - t) <= tol && (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t))) best = p;
+  return best;
+}
+document.addEventListener('pointermove', e => {
+  const svg = e.target.closest && e.target.closest('svg[data-chart]');
+  document.querySelectorAll('.chart .tip:not([hidden])').forEach(tip => {
+    if (!svg || tip.parentElement !== svg.parentElement) { tip.hidden = true; tip.parentElement.querySelector('.cross').setAttribute('visibility', 'hidden'); }
+  });
+  const c = svg && CHARTS.get(svg.dataset.chart);
+  if (!c) return;
+  const CW = c.CW, box = svg.getBoundingClientRect(), vx = ((e.clientX - box.left) / box.width) * CW;
+  const t = c.x0 + ((vx - PAD.l) / (CW - PAD.l - PAD.r)) * (c.x1 - c.x0);
+  const times = c.lines.flatMap(l => l.pts.map(p => p[0]));
+  if (!times.length) return;
+  const tt = times.reduce((a, b) => (Math.abs(b - t) < Math.abs(a - t) ? b : a));
+  const tol = (c.x1 - c.x0) / 40 + 1;
+  const tip = svg.parentElement.querySelector('.tip'), cross = svg.querySelector('.cross');
+  cross.setAttribute('x1', c.X(tt)); cross.setAttribute('x2', c.X(tt)); cross.setAttribute('visibility', 'visible');
+  tip.textContent = '';
+  const head = document.createElement('div');
+  head.className = 'muted';
+  head.textContent = new Date(tt * 1000).toTimeString().slice(0, 8);
+  tip.append(head);
+  for (const l of c.lines) {
+    const p = l.value !== undefined ? [tt, l.value] : nearest(l.pts, tt, tol);
+    const row = document.createElement('div'), key = document.createElement('span');
+    key.className = `key ${l.key}`;
+    row.append(key, `${l.name}: ${p ? c.fmt(p[1]) : '-'}`);
+    tip.append(row);
+  }
+  tip.hidden = false;
+  const left = c.X(tt) / CW * box.width;
+  tip.style.top = '28px';
+  tip.style.left = `${Math.max(4, Math.min(left + 12, box.width - tip.offsetWidth))}px`;
+});
+function chartsHtml(m, d) {
+  const k = m.criteria, sr = m.series, t0 = Date.parse(m.start) / 1000, t1 = Date.parse(m.end) / 1000;
+  const cand = { name: `후보 ${m.candidate}`, short: '후보', color: 'var(--series-1)', key: 'c' };
+  const stab = { name: `운영 ${m.stable}`, short: '운영', color: 'var(--series-2)', key: 's' };
+  const ref = (name, more) => ({ name, short: '기준', color: 'var(--muted)', key: 't', ref: true, ...more });
+  const id = d.deployment_id;
+  return `<h3>감시 지표 추이</h3>
+    <div class="legend"><span><i class="key c"></i>후보 ${esc(m.candidate)}</span><span><i class="key s"></i>운영 ${esc(m.stable)}</span><span><i class="key t"></i>기준</span></div>
+    <div class="charts">
+      ${chartHtml(`${id}-inc`, '오판율 (담당자 채점 틀림 비율)', [{ ...cand, pts: sr.incorrect_rate.candidate }, { ...stab, pts: sr.incorrect_rate.stable },
+        ref('기준', { value: k.max_incorrect_rate })], pct, t0, t1, 1)}
+      ${chartHtml(`${id}-fail`, '처리 실패율', [{ ...cand, pts: sr.failure_rate.candidate }, { ...stab, pts: sr.failure_rate.stable },
+        ref('기준', { value: k.max_failure_rate })], pct, t0, t1, 1)}
+      ${chartHtml(`${id}-time`, '처리 시간 평균 (최근 100건)', [{ ...cand, pts: sr.processing_seconds.candidate }, { ...stab, pts: sr.processing_seconds.stable },
+        ref(`기준 (운영의 ${k.max_processing_time_ratio}배)`, { pts: sr.processing_seconds.stable.map(([t, v]) => [t, v * k.max_processing_time_ratio]) })], sec, t0, t1)}
+    </div>`;
+}
+async function canaryHtml(d) {
+  const p = new URLSearchParams({ candidate: d.bundle_id, stable: d.previous_bundle_id, start: d.created_at });
+  if (d.finished_at) p.set('end', d.finished_at);
+  try {
+    const m = await api('c', 'GET', `/canary-metrics?${p}`);
+    return judgeHtml(m, d) + chartsHtml(m, d);
+  } catch (e) {   // 감시 지표를 못 읽어도 배포 상태·롤백은 그대로 쓸 수 있게
+    return `<h3>감시 판단</h3><p class="muted">감시 지표를 읽지 못했습니다: ${esc(e.message)}</p>`;
+  }
+}
+// D-3: 롤백으로 끝난 배포의 사유 (전체 반영·실패는 위 상태 표시로 충분)
 function outcomeHtml(d) {
-  const a = d.analysis || {}, msg = a.message ? `<p class="muted">D 가 본 사유: <span class="mono">${esc(a.message)}</span></p>` : '';
-  if (a.initial) return `<div class="banner">${tag('최초 번들', 'ok')} canary 없이 운영 번들로 기록했습니다 (롤백 대상 아님)</div>`;
+  const a = d.analysis || {};
+  if (a.initial) return `<p>${tag('최초 번들', 'ok')}</p>`;
   if (d.status === 'rolled_back' && d.rollback_reason === 'analysis_failed') {
-    return `<div class="banner bad">${tag('자동 롤백', 'bad')} <b>지표 감시 기준을 넘어 D 가 스스로 되돌렸습니다</b>
-      <p>${esc(d.step_index + 1)}단계(${esc((d.steps || [])[d.step_index])}%)에서 후보 ${esc(d.bundle_id)} 의 처리 시간 또는 처리 실패율이 기준을 넘었습니다.
-      트래픽은 모두 ${esc(d.previous_bundle_id)} 로 돌아갔고, B 에서 후보는 cancelled 입니다.</p>${msg}</div>`;
+    return `<div class="banner bad">${tag('자동 롤백', 'bad')} ${esc(d.step_index + 1)}단계(${esc((d.steps || [])[d.step_index])}%) 감시 기준 초과 · ${esc(d.previous_bundle_id)} 로 복원</div>`;
   }
   if (d.status === 'rolled_back') {
     const r = a.rollback || {};
-    return `<div class="banner bad">${tag('수동 롤백', 'bad')} ${esc(r.actor || d.requested_by)} 이(가) 롤백했습니다${r.reason ? ` · 사유: ${esc(r.reason)}` : ''}
-      <p class="muted">트래픽은 모두 ${esc(d.previous_bundle_id)} 로 돌아갔습니다.</p></div>`;
+    return `<div class="banner bad">${tag('수동 롤백', 'bad')} ${esc(r.actor || d.requested_by)}${r.reason ? ` · 사유: ${esc(r.reason)}` : ''} · ${esc(d.previous_bundle_id)} 로 복원</div>`;
   }
-  if (d.status === 'failed') return `<div class="banner bad">${tag('배포 실패', 'bad')} 배포를 시작하지 못했거나 배포 밖에서 바뀌었습니다${msg}</div>`;
-  if (d.status === 'succeeded') return `<div class="banner ok">${tag('전체 반영', 'ok')} 모든 단계 감시를 통과해 ${esc(d.bundle_id)} 가 운영 번들이 되었습니다</div>`;
   return '';
 }
-// D-4: D 가 배포 결과를 B 번들 상태에 반영했는지 (반영돼야 '현재 운영 번들'이 바뀐다)
+// D-4: 배포 결과가 번들 상태에 반영됐는지. 정상이면 아무것도 보이지 않는다
 function registryHtml(d) {
-  const a = d.analysis || {}, c = a.registry_change, to = c ? ` (${esc(c.bundle_id)} → ${esc(c.to)})` : '';
-  if (!a.registry_sync) return DEP_RUNNING.includes(d.status) ? '' : '<p class="muted">B 반영: 기록 없음</p>';
-  const S = { ok: [tag('B 반영됨', 'ok'), ''], pending: [tag('B 반영 재시도 중'), 'D 가 B 에 다시 알릴 예정입니다. 그동안 B 번들 상태가 늦게 바뀝니다'],
-    rejected: [tag('B 가 거부', 'bad'), 'B 번들 상태와 실제 배포가 다를 수 있습니다. B·D 담당자 확인이 필요합니다'] };
-  const [t, note] = S[a.registry_sync] || [tag(a.registry_sync), ''];
-  return `<p>${t}${to}${note ? ` <span class="muted">${note}</span>` : ''}</p>`;
+  const s = (d.analysis || {}).registry_sync;
+  if (s === 'pending') return `<p>${tag('번들 상태 반영 중')}</p>`;
+  if (s === 'rejected') return `<p>${tag('번들 상태 불일치', 'bad')}</p>`;
+  return '';
 }
 function setRollbackButton(d) {
   // 진행 중·반영 완료만 롤백할 수 있다 (최초 번들·이미 끝난 롤백·실패는 D 가 409)
@@ -875,13 +1053,13 @@ async function showDeploy(id) {
     refreshActive();
     if ($('bundleId').value.trim() === d.bundle_id) loadBundle(d.bundle_id);
   }
-  const open = $('deployOut').querySelector('details[open]') ? ' open' : '';   // 자동 조회로 다시 그려도 펼친 상태 유지
   const a = d.analysis || {};
-  return `<p><b>${esc(d.deployment_id)}</b> ${depTag(d.status)} <span class="muted">${esc(d.previous_bundle_id)} → ${esc(d.bundle_id)} · 요청 ${esc(d.requested_by)}</span></p>
+  return `<p>${depTag(d.status)} <b>${esc(d.previous_bundle_id)} → ${esc(d.bundle_id)}</b>
+      <span class="muted">${esc(d.requested_by)} · ${esc(fmtTime(d.created_at))}</span></p>
     ${outcomeHtml(d)}
     ${a.initial ? '' : stepsHtml(d)}
+    ${a.initial ? '' : await canaryHtml(d)}
     ${registryHtml(d)}
-    <details${open}><summary class="muted">D 응답 전체</summary>${kv(d)}</details>
     ${DEP_RUNNING.includes(d.status) ? PENDING : ''}`;
 }
 function followDeploy() {
@@ -891,7 +1069,8 @@ function followDeploy() {
 $('btnDeploy').onclick = followDeploy;
 $('btnRollback').onclick = () => run($('deployOut'), async () => {
   const id = need($('deployId')), actor = need($('actor')), reason = $('rollbackReason').value.trim();
-  if (!confirm(`배포 ${id}을(를) 롤백할까요?\n사유: ${reason || '없음'}`)) return '';
+  const label = ($('deployId').selectedOptions[0] || {}).text || '';
+  if (!confirm(`이 배포를 롤백할까요?\n${label}\n사유: ${reason || '없음'}`)) return '';
   await api('d', 'POST', `/deployments/${seg(id)}/rollback`, { actor, reason });
   refreshActive();  // 롤백하면 운영·카나리 번들이 바뀐다
   return showDeploy(seg(id));
@@ -909,7 +1088,16 @@ function showTab(name, focus = false) {
   }
   if (focus) $(TABS[name][0]).focus();
   try { history.replaceState(null, '', location.pathname + location.search + (name === 'deploy' ? '#deploy' : '')); } catch (e) { /* file:// 등 */ }
+  if (name === 'deploy') redrawCharts();   // 숨어 있는 동안 그린 그래프는 폭을 몰라 기본 폭이다
 }
+// 그래프 그림 폭은 그릴 때 정해진다 → 창 크기가 바뀌거나 배포 탭이 보이면 지금 배포를 다시 그린다 (자동 조회와 별개)
+function redrawCharts() {
+  const out = $('deployOut'), id = $('deployId').value;
+  if (!id || !out.querySelector('.charts') || !out.clientWidth) return;
+  showDeploy(seg(id)).then(html => { out.innerHTML = html; }).catch(() => { /* 다음 조회 때 다시 그린다 */ });
+}
+let RESIZE_T = 0;
+window.addEventListener('resize', () => { clearTimeout(RESIZE_T); RESIZE_T = setTimeout(redrawCharts, 300); });
 $('tabReview').onclick = () => showTab('review');
 $('tabDeploy').onclick = () => showTab('deploy');
 document.querySelector('[role=tablist]').addEventListener('keydown', e => {   // ← → Home End 로 탭 이동
@@ -930,8 +1118,9 @@ function setDeployBadge(d) {
 }
 showTab(location.hash === '#deploy' ? 'deploy' : 'review');
 
-// ID 입력란의 고르기 목록 (datalist): 고르면 바로 조회, 목록에 없는 ID 는 직접 입력해도 된다
-// - 번들: B GET /bundles (최신 먼저), 배포: D GET /deployments?limit=50 (최신 먼저)
+// 고르기 목록: 고르면 바로 조회
+// - 번들: 입력란 + datalist (B GET /bundles, 최신 먼저). 목록에 없는 번들 ID 는 직접 입력해도 된다
+// - 배포·반입: select (화면에 ID 를 보이지 않는다). 배포는 D GET /deployments?limit=50 (최신 먼저)
 // - 반입: B 에 목록 API 가 없어 이 브라우저에서 올리거나 조회한 반입만 기억한다 (localStorage, 최근 30건)
 const IMPORTS_KEY = 'tradeproof.admin.imports';
 function recentImports() {
@@ -945,28 +1134,36 @@ function rememberImport(r) {
 }
 const when = t => t ? String(t).replace('T', ' ').slice(5, 16) : '';   // MM-DD HH:MM
 const PICKERS = {
-  importId: { list: 'importList', go: () => $('btnImport').click(),
+  importId: { empty: '반입 선택', go: () => $('btnImport').click(),
     load: async () => recentImports().map(x => [x.import_id,
-      `${x.filename || '-'} · ${x.status || '처리 중'}${x.bundle_id ? ` → ${x.bundle_id}` : ''} · ${when(x.at)}`]) },
+      `${x.filename || '-'} · ${NOTE[x.status] || '처리 중'}${x.bundle_id ? ` → ${x.bundle_id}` : ''} · ${when(x.at)}`]) },
   bundleId: { list: 'bundleList', go: () => loadBundle(),
     load: async () => (await api('b', 'GET', '/bundles')).slice().reverse().map(b => [b.bundle_id,
-      `${b.status}${NOTE[b.status] ? ` · ${NOTE[b.status]}` : ''} · ${b.model_id} · ${b.list_id} · ${when(b.created_at)}`]) },
-  deployId: { list: 'deployList', go: () => $('btnDeploy').click(),
+      `${NOTE[b.status] || b.status} · ${b.model_id} · ${b.list_id} · ${when(b.created_at)}`]) },
+  deployId: { empty: '배포 선택', go: () => $('btnDeploy').click(),
     load: async () => (await api('d', 'GET', '/deployments?limit=50')).map(d => [d.deployment_id,
-      `${d.previous_bundle_id} → ${d.bundle_id} · ${d.status}${DEP_NOTE[d.status] ? ` · ${DEP_NOTE[d.status]}` : ''} · ${when(d.created_at)}`]) },
+      `${d.previous_bundle_id} → ${d.bundle_id} · ${DEP_NOTE[d.status] || d.status} · ${when(d.created_at)}`]) },
 };
 const PICKED_AT = {};
 async function refreshPicker(id, force = false) {
   if (!force && Date.now() - (PICKED_AT[id] || 0) < 3000) return;   // 칸을 누를 때마다 다시 읽되 3초에 한 번만
   PICKED_AT[id] = Date.now();
-  try {
-    $(PICKERS[id].list).innerHTML = (await PICKERS[id].load())
-      .map(([value, label]) => `<option value="${esc(value)}" label="${esc(label)}"></option>`).join('');
-  } catch (e) { /* 목록을 못 읽어도 직접 입력해서 조회할 수 있다 */ }
+  const p = PICKERS[id], el = $(id);
+  let items;
+  try { items = await p.load(); } catch (e) { return; /* 목록을 못 읽어도 화면은 동작 */ }
+  if (!p.list) {   // select: 고른 값은 그대로 두고, 목록이 바뀐 경우만 다시 그린다 (열려 있는 목록이 깜빡이지 않게)
+    const cur = el.value, kept = cur && !items.some(([v]) => v === cur) ? [[cur, el.selectedOptions[0] ? el.selectedOptions[0].text : '']] : [];
+    const html = `<option value="">${esc(p.empty)}</option>` + [...kept, ...items]
+      .map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join('');
+    if (el.innerHTML !== html) { el.innerHTML = html; el.value = cur; }
+    return;
+  }
+  $(p.list).innerHTML = items.map(([value, label]) => `<option value="${esc(value)}" label="${esc(label)}"></option>`).join('');
 }
 for (const [id, p] of Object.entries(PICKERS)) {
   $(id).addEventListener('focus', () => refreshPicker(id));
-  $(id).addEventListener('input', e => {
+  if (!p.list) $(id).addEventListener('change', () => { if ($(id).value) p.go(); });
+  else $(id).addEventListener('input', e => {
     // 목록에서 고른 경우만 바로 조회 (직접 치는 중에는 조회하지 않는다: B-1 을 치다 B-10 을 원할 수 있음)
     if (e.inputType && e.inputType !== 'insertReplacementText') return;
     if ([...$(p.list).options].some(o => o.value === $(id).value)) p.go();
