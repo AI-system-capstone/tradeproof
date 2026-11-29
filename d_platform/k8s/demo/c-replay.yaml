@@ -18,6 +18,7 @@ spec:
           env:
             - { name: B_URL, value: "http://b-registry:8100" }
             - { name: D_URL, value: "http://d-platform:8300" }
+            - { name: PROM_URL, value: "http://prometheus:9090" }   # 배포 탭의 canary 감시 그래프 (C 의 GET /canary-metrics)
           ports: [{ containerPort: 8200 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8200 }, periodSeconds: 5 }
 ---

@@ -28,6 +28,7 @@ API 상세(요청·응답 예시)는 각 모듈의 `docs/openapi/<모듈>.json`�
 | 배포 담당자·재승인 | 운영 화면(C) → B → D | D의 X-Actor 원문 계약 유지. 비ASCII·연결 전 실패는 B 요청 이력 failed로 남겨 전체 배포 잠금 방지. 한글 이름 지원은 D의 JSON actor/헤더 디코딩 계약 협의 필요(미적용). cancelled/superseded 재승인은 B 409 | 1차 |
 | 배포 상태·롤백 | D → B · 운영 화면(C) | `GET /deployments/{id}`, `POST /deployments/{id}/rollback` | 1차 |
 | 운영 화면 중계 | 운영 화면(C) → C → B·D | 운영 화면은 C 서버 한 곳만 부르고, C의 `/api/b/…`, `/api/d/…`가 정해 둔 경로만 B·D에 그대로 전달한다(B·D의 CORS 불필요). C에 환경변수 `B_URL`·`D_URL` 필요 | 1차 |
+| canary 감시 지표 | 운영 화면(C) → C → Prometheus(D) | C `GET /canary-metrics?candidate&stable&start[&end]`가 Prometheus(`PROM_URL`)에서 A 지표 4개(`tradeproof_screening_results_total`, `tradeproof_review_feedback`, `tradeproof_screening_failed_total`, `tradeproof_screening_processing_seconds_avg`)를 번들별로 읽는다. 식은 A 차트 AnalysisTemplate과 같다. 기준값은 C 환경변수 `CANARY_*`, 기본값은 A 차트 `values.yaml`의 `analysis`와 같다(C 테스트가 확인). A 지표 이름이나 차트 기준값을 바꾸면 C에 알려야 한다 | 1차 |
 
 ## 2. 코드 (import)
 
@@ -90,3 +91,4 @@ API 상세(요청·응답 예시)는 각 모듈의 `docs/openapi/<모듈>.json`�
 | 2026-11-17 | A 지윤아 | A가 번들 구성을 B에서 받음: `REGISTRY_MODE=http` 면 `GET /bundles/{id}` → 모델·리스트 ZIP(`payload/model_config.json`, `payload/sanctions.json`). 기본 `local` 은 기존처럼 `contracts.BUNDLES`. D 차트 `a-screening` 을 A 실제 이미지로 바꾸고 `REGISTRY_MODE=http` 설정 (k3s 에 B 가 있어야 함) |
 | 2026-11-21 | B 박시우 | 실행 오류 재검증·미확정 배포 복구 API 추가, 취소 번들 재승인 409. C 중계/버튼 연결 및 D 한글 actor 계약 협의 요청. 미전송 배포 실패는 재승인 가능하며 응답 유실은 접수 확인 전 자동 재전송하지 않음. B 배포 YAML 미제공으로 실제 리뷰 대기 |
 | 2026-11-22 | C 강민성 | 운영 화면에 재검증·배포 잠금 풀기 연결: C 중계 허용 경로 2개 추가, 2구역에 '다시 검증'·'배포 잠금 풀기' 버튼과 배포 요청 상태(pending·accepted·failed·rejected) 표시. 3구역에 D 응답의 canary 단계·감시 결과(`analysis.checks`)·자동 롤백(`rollback_reason: analysis_failed`, `analysis.message`)·B 반영(`analysis.registry_sync`) 표시 (D PR #30 요청) |
+| 2026-11-29 | C 강민성 | 1절에 canary 감시 지표(C → Prometheus) 추가. C `GET /canary-metrics` 신설, 시연 키트 `d_platform/k8s/demo/c-replay.yaml`에 `PROM_URL` 한 줄 추가(D 확인 필요) |

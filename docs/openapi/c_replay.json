@@ -111,6 +111,25 @@
         "responses": { "200": { "description": "B·D 응답 그대로" }, "404": { "$ref": "#/components/responses/NotFound" }, "503": { "$ref": "#/components/responses/Unavailable" } }
       }
     },
+    "/canary-metrics": {
+      "get": {
+        "tags": ["ui"],
+        "summary": "canary 감시 지표 (운영 화면 그래프)",
+        "description": "운영 화면 배포 탭이 부른다. 후보·운영 번들의 오판율·처리 실패율·처리 시간과 판단 시작 조건(후보 판정·채점 건수)을 Prometheus(환경변수 `PROM_URL`)에서 읽어 돌려준다. 식과 기준은 A 차트의 AnalysisTemplate(`d_platform/helm/a-screening/templates/analysis.yaml`)과 같다. `judgement`는 지금 값으로 C가 계산한 것이라 Argo 판단(10초마다)과 몇 초 차이가 날 수 있다. Prometheus에는 정해 둔 질의만 보낸다. `PROM_URL`이 없거나 Prometheus에 연결할 수 없으면 503.",
+        "operationId": "getCanaryMetrics",
+        "parameters": [
+          { "name": "candidate", "in": "query", "required": true, "schema": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$", "maxLength": 64 }, "example": "B-9", "description": "후보 번들 (D의 bundle_id)" },
+          { "name": "stable", "in": "query", "required": true, "schema": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$", "maxLength": 64 }, "example": "B-7", "description": "운영 번들 (D의 previous_bundle_id). candidate와 같으면 422" },
+          { "name": "start", "in": "query", "required": true, "schema": { "type": "string", "format": "date-time" }, "description": "배포 시작 (D의 created_at)" },
+          { "name": "end", "in": "query", "schema": { "type": "string", "format": "date-time" }, "description": "배포 끝 (D의 finished_at). 없으면 지금" }
+        ],
+        "responses": {
+          "200": { "description": "지표", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CanaryMetrics" } } } },
+          "422": { "$ref": "#/components/responses/Validation" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "tags": ["ops"], "summary": "준비 상태 (DB 연결)", "operationId": "healthz",
@@ -256,6 +275,68 @@
           "code": { "type": "string", "enum": ["VALIDATION_ERROR", "NOT_FOUND", "CONFLICT", "SERVICE_UNAVAILABLE", "INTERNAL_ERROR"] },
           "message": { "type": "string" },
           "target_id": { "type": ["string", "null"] }
+        }
+      },
+      "CanaryMetrics": {
+        "type": "object",
+        "required": ["candidate", "stable", "start", "end", "step_seconds", "criteria", "now", "judgement", "series"],
+        "properties": {
+          "candidate": { "type": "string", "example": "B-9" },
+          "stable": { "type": "string", "example": "B-7" },
+          "start": { "type": "string", "format": "date-time", "description": "실제로 물은 시작. 끝보다 1일 넘게 앞이면 끝 1일 전으로 자른다 (Prometheus 보관 기간)" },
+          "end": { "type": "string", "format": "date-time" },
+          "step_seconds": { "type": "integer", "description": "그래프 점 간격 (최소 10초, 한 줄 최대 240점)" },
+          "criteria": { "type": "object", "additionalProperties": { "type": "number" }, "description": "환경변수 CANARY_*로 바꿀 수 있다. 기본값은 A 차트 values.yaml의 analysis와 같다",
+            "example": { "min_samples": 10, "min_graded": 5, "max_incorrect_rate": 0.3, "max_failure_rate": 0.1, "max_processing_time_ratio": 2.0 } },
+          "now": { "type": "object", "required": ["candidate", "stable"], "description": "끝 시각의 번들별 값 (A의 /metrics)",
+            "properties": { "candidate": { "$ref": "#/components/schemas/CanaryBundleNow" }, "stable": { "$ref": "#/components/schemas/CanaryBundleNow" } } },
+          "judgement": {
+            "type": "object",
+            "required": ["ready", "incorrect_rate", "failure_rate", "processing_time_ratio"],
+            "properties": {
+              "ready": { "type": "boolean", "description": "후보 판정 min_samples건, 채점 min_graded건이 모두 쌓였는지 (판단 시작 조건)" },
+              "incorrect_rate": { "$ref": "#/components/schemas/CanaryCheck" },
+              "failure_rate": { "$ref": "#/components/schemas/CanaryCheck" },
+              "processing_time_ratio": { "$ref": "#/components/schemas/CanaryCheck" }
+            }
+          },
+          "series": {
+            "type": "object",
+            "required": ["incorrect_rate", "failure_rate", "processing_seconds"],
+            "properties": {
+              "incorrect_rate": { "$ref": "#/components/schemas/CanarySeries" },
+              "failure_rate": { "$ref": "#/components/schemas/CanarySeries" },
+              "processing_seconds": { "$ref": "#/components/schemas/CanarySeries" }
+            }
+          }
+        }
+      },
+      "CanaryBundleNow": {
+        "type": "object",
+        "description": "값이 없으면 null",
+        "properties": {
+          "results": { "type": ["number", "null"], "description": "판정 건수 (처리 실패로 담당자 검토가 된 건 포함)" },
+          "graded": { "type": ["number", "null"], "description": "담당자 채점 건수 (맞음 + 틀림)" },
+          "incorrect": { "type": ["number", "null"], "description": "'틀림' 채점 건수" },
+          "failed": { "type": ["number", "null"], "description": "처리 실패 건수" },
+          "processing_seconds_avg": { "type": ["number", "null"], "description": "최근 완료 100건 처리 시간 평균(초)" }
+        }
+      },
+      "CanaryCheck": {
+        "type": "object",
+        "required": ["value", "limit", "state"],
+        "properties": {
+          "value": { "type": ["number", "null"], "description": "후보 번들 값 (비율은 0~1, 처리 시간은 후보 ÷ 운영). 계산할 수 없으면 null" },
+          "limit": { "type": "number" },
+          "state": { "type": "string", "enum": ["waiting", "ok", "over"], "description": "waiting: 판단 시작 조건이 안 됨 또는 값 없음, ok: 기준 안, over: 기준 초과" }
+        }
+      },
+      "CanarySeries": {
+        "type": "object",
+        "required": ["candidate", "stable"],
+        "properties": {
+          "candidate": { "type": "array", "description": "[[유닉스 초, 값], ...]", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } },
+          "stable": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } }
         }
       }
     }
