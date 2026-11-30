@@ -22,6 +22,8 @@
   POST /screenings/{tx_id}/review           담당자 최종 판단(+ 필드 정정) 저장
                                             스크리닝 필드를 정정하면 같은 번들로 재판정(rescreen). HOLD 인데 APPROVE 면 409
   GET  /meta                                검토 화면이 쓰는 계약 값 (필드·분류·규칙·번들)
+  GET  /field-guide                         필드 설명표 (뜻·확인할 점·관련 규정·제재 확인 대상)
+  GET  /field-checks                        자주 확인이 필요했던 필드 Top N (days, limit)
   GET  /review                              담당자 검토 화면 (a_screening/ui/review.html)
   GET  /metrics                             Prometheus 지표 (contracts.METRIC_*)
   GET  /healthz                             readiness: 저장소·원문 저장소 연결 (실패 503)
@@ -85,6 +87,7 @@ _check_bundle_env(ACTIVE_BUNDLE, SHADOW_BUNDLE)
 MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_BYTES", str(C.MAX_UPLOAD_BYTES)))
 UPLOAD_SLACK_BYTES = 1024 * 1024   # 요청 전체 상한 = 장 수 x MAX_UPLOAD_BYTES + 이 여유(멀티파트 경계·헤더)
 REVIEW_HTML = Path(__file__).resolve().parents[1] / "ui" / "review.html"
+FIELD_GUIDE = Path(__file__).resolve().parents[1] / "ui" / "field_guide.json"   # 필드 설명표 (검토 화면 안내 패널)
 
 # 파일 형식은 Content-Type 만 믿지 않고 앞 바이트(contracts.FILE_MAGIC)로도 확인한다 (ocr/worker.py 도 같은 값)
 assert set(C.FILE_MAGIC) == set(C.UPLOAD_CONTENT_TYPES.values()), "UPLOAD_CONTENT_TYPES 에 맞는 FILE_MAGIC 필요"
@@ -623,6 +626,23 @@ def review_page():
     if not REVIEW_HTML.is_file():
         raise ApiError(404, C.ERR_NOT_FOUND, "검토 화면 파일(a_screening/ui/review.html) 없음")
     return FileResponse(REVIEW_HTML, media_type="text/html; charset=utf-8")
+
+
+@app.get("/field-guide", tags=["ui"], summary="필드 설명표 (뜻·확인할 점·관련 규정·제재 확인 대상)",
+         responses={**S.ok(S.FieldGuide, S.EX_FIELD_GUIDE), **S.errors(404)})
+def field_guide():
+    """검토 화면이 필드를 클릭했을 때 보여 주는 설명 (a_screening/ui/field_guide.json). 판정에는 쓰지 않는다."""
+    if not FIELD_GUIDE.is_file():
+        raise ApiError(404, C.ERR_NOT_FOUND, "필드 설명표 파일(a_screening/ui/field_guide.json) 없음")
+    return json.loads(FIELD_GUIDE.read_text(encoding="utf-8"))
+
+
+@app.get("/field-checks", tags=["ui"], summary="자주 확인이 필요했던 필드 Top N (검토 화면 상단)",
+         responses={**S.ok(S.FieldChecks, S.EX_FIELD_CHECKS), **S.errors(422, 500)})
+def field_checks(days: int = Query(30, ge=1, le=365), limit: int = Query(3, ge=1, le=20)):
+    """최근 days 일 동안 접수해 판정이 끝난 건에서, 판정 근거·서류 불일치·담당자 정정이 있었던 필드를 거래 수로 센다.
+    심사 서비스가 접수한 건만 센다 (시드·Replay 제외)."""
+    return STORE.field_checks(days=days, limit=limit)
 
 
 _POST_OPENAPI = {"requestBody": {"required": True, "content": {

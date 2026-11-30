@@ -9,7 +9,7 @@ Postgres 에 쓰는 곳 (common/schema/10_a_screening.sql):
                       여러 개여도 같은 건을 두 번 주지 않음)
 
   API     create() -> (워커) claim() -> complete() -> add_shadow_result() / requeue() / give_up()
-  화면    get(), list(), review()      모니터링  stats()
+  화면    get(), list(), review(), field_checks()      모니터링  stats()
 
 펜싱: claim() 이 준 (worker_id, attempts) 를 complete/requeue/give_up/add_shadow_result 에 넘기면
   'status=processing AND worker_id AND attempts' 가 맞을 때만 쓴다 (add_shadow_result 는 complete 뒤라 completed 도 허용).
@@ -149,6 +149,29 @@ def _empty_stats() -> dict:
 
 def _fenced(worker_id, attempts) -> bool:
     return worker_id is not None or attempts is not None
+
+
+def field_check_counts(rows, limit: int) -> list[dict]:
+    """자주 확인이 필요했던 필드 (검토 화면 Top N). rows = (conflicts, reasons, corrected_fields) 묶음.
+    한 거래에서 한 필드는 한 번만 센다. 근거(규칙)·서류 불일치·담당자 정정 중 하나라도 있으면 '확인 필요'.
+    처리 실패 근거(field 없음)는 세지 않는다."""
+    flagged, conflicted, corrected, total = {}, {}, {}, {}
+    for conflicts, reasons, fixes in rows:
+        seen = set()
+        for f in {(r or {}).get("field") for r in reasons or [] if (r or {}).get("rule") != C.RULE_PROCESSING_FAILED}:
+            if f in C.TX_FIELDS:
+                flagged[f] = flagged.get(f, 0) + 1
+                seen.add(f)
+        for fields, bucket in (({(c or {}).get("field") for c in conflicts or []}, conflicted),
+                               (set(fixes or {}), corrected)):
+            for f in fields & set(C.TX_FIELDS):
+                bucket[f] = bucket.get(f, 0) + 1
+                seen.add(f)
+        for f in seen:
+            total[f] = total.get(f, 0) + 1
+    order = sorted(total, key=lambda f: (-total[f], C.TX_FIELDS.index(f)))
+    return [{"field": f, "count": total[f], "flagged": flagged.get(f, 0), "conflicts": conflicted.get(f, 0),
+             "corrected": corrected.get(f, 0)} for f in order[:limit]]
 
 
 # ---------------------------------------------------------------- 메모리
@@ -323,6 +346,17 @@ class MemoryStore:
                           "ai_feedback": r.get("ai_feedback"),
                           **{f: (ext.get(f) or {}).get("value") for f in C.SCREENING_FIELDS}})
         return {"items": items, "total": len(rows)}
+
+    def field_checks(self, days: int, limit: int) -> dict:
+        """최근 days 일 동안 접수한 건에서 자주 확인이 필요했던 필드 (판정이 끝난 건만)."""
+        since = time.time() - days * 86400
+        with self._lock:
+            rows = [dict(r) for r in self._rows.values()]
+        done = [r for r in rows if r.get("classification")
+                and datetime.fromisoformat(r["submitted_at"]).timestamp() >= since]
+        return {"days": days, "screened": len(done),
+                "items": field_check_counts([(r.get("conflicts"), r.get("reasons"), r.get("corrected_fields"))
+                                             for r in done], limit)}
 
     def stats(self) -> dict:
         """메모리 저장소의 행은 모두 심사 서비스가 접수한 건 (시드·Replay 없음)."""
@@ -594,6 +628,17 @@ class PostgresStore:
         for r in rows:
             r["submitted_at"], r["completed_at"] = _iso(r["submitted_at"]), _iso(r["completed_at"])
         return {"items": rows, "total": total}
+
+    def field_checks(self, days: int, limit: int) -> dict:
+        """최근 days 일 동안 심사 서비스가 접수한 건 (시드·Replay 제외), 판정이 끝난 건만."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT j.conflicts, r.reasons, r.corrected_fields FROM screening_jobs j "
+                "JOIN screening_results r ON r.tx_id = j.tx_id AND r.bundle_id = j.bundle_id AND NOT r.is_shadow "
+                "WHERE j.submitted_at >= now() - make_interval(days => %s)", (int(days),)).fetchall()
+        return {"days": days, "screened": len(rows),
+                "items": field_check_counts([(r["conflicts"], r["reasons"], r["corrected_fields"]) for r in rows],
+                                            limit)}
 
     def stats(self) -> dict:
         """심사 서비스가 접수한 건(screening_jobs 에 있는 것)만 센다. 시드·Replay 가 넣은 screening_results 는 제외."""

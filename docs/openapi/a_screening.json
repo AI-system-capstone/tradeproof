@@ -178,6 +178,169 @@
         }
       }
     },
+    "/field-guide": {
+      "get": {
+        "tags": [
+          "ui"
+        ],
+        "summary": "필드 설명표 (뜻·확인할 점·관련 규정·제재 확인 대상)",
+        "description": "검토 화면이 필드를 클릭했을 때 보여 주는 설명 (a_screening/ui/field_guide.json). 판정에는 쓰지 않는다.",
+        "operationId": "field_guide_field_guide_get",
+        "responses": {
+          "200": {
+            "description": "성공",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldGuide"
+                },
+                "example": {
+                  "version": "field-guide-v1",
+                  "notice": "참고용 설명입니다.",
+                  "sanctions_levels": {
+                    "auto": "제재 리스트와 자동 대조합니다.",
+                    "manual": "담당자가 확인하세요."
+                  },
+                  "fields": {
+                    "vessel_name": {
+                      "doc": "B/L",
+                      "meaning": "물품을 실은 선박의 이름입니다.",
+                      "checks": [
+                        "제재 선박 리스트와 일치하면 IMO 번호 등으로 동일 선박인지 판단"
+                      ],
+                      "sanctions": "auto",
+                      "refs": [
+                        "UCP 600 제20조 (선하증권)"
+                      ],
+                      "supplement_tip": "선박명이 선명한 선하증권 사본"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "대상 없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "심사 건 TX-20261113-639E013E 없음",
+                  "target_id": "TX-20261113-639E013E"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/field-checks": {
+      "get": {
+        "tags": [
+          "ui"
+        ],
+        "summary": "자주 확인이 필요했던 필드 Top N (검토 화면 상단)",
+        "description": "최근 days 일 동안 접수해 판정이 끝난 건에서, 판정 근거·서류 불일치·담당자 정정이 있었던 필드를 거래 수로 센다.\n심사 서비스가 접수한 건만 센다 (시드·Replay 제외).",
+        "operationId": "field_checks_field_checks_get",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 1,
+              "default": 30,
+              "title": "Days"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 20,
+              "minimum": 1,
+              "default": 3,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "성공",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldChecks"
+                },
+                "example": {
+                  "days": 30,
+                  "screened": 42,
+                  "items": [
+                    {
+                      "field": "vessel_name",
+                      "count": 9,
+                      "flagged": 7,
+                      "conflicts": 2,
+                      "corrected": 3
+                    },
+                    {
+                      "field": "seller_name",
+                      "count": 6,
+                      "flagged": 5,
+                      "conflicts": 0,
+                      "corrected": 2
+                    },
+                    {
+                      "field": "amount",
+                      "count": 4,
+                      "flagged": 1,
+                      "conflicts": 3,
+                      "corrected": 0
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "요청 형식·값 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "message": "fields: 스크리닝 필드 ['seller_name'] 가 비어 있음",
+                  "target_id": null
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 내부 오류",
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INTERNAL_ERROR",
+                  "message": "서버 내부 오류 (요청 ID: 3c1b7a41af2e4c3f)"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/screenings": {
       "post": {
         "tags": [
@@ -1601,6 +1764,162 @@
         ],
         "title": "FeedbackRequest",
         "description": "AI 판정 채점 (검토 목록의 맞음/틀림). 거래 승인·거절(review)과는 따로 저장한다."
+      },
+      "FieldCheck": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "확인이 필요했던 거래 수 (아래 셋 중 하나라도)"
+          },
+          "flagged": {
+            "type": "integer",
+            "title": "Flagged",
+            "description": "판정 근거(규칙)가 붙은 거래 수"
+          },
+          "conflicts": {
+            "type": "integer",
+            "title": "Conflicts",
+            "description": "Invoice·B/L 불일치 거래 수"
+          },
+          "corrected": {
+            "type": "integer",
+            "title": "Corrected",
+            "description": "담당자가 값을 정정한 거래 수"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "count",
+          "flagged",
+          "conflicts",
+          "corrected"
+        ],
+        "title": "FieldCheck"
+      },
+      "FieldChecks": {
+        "properties": {
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "screened": {
+            "type": "integer",
+            "title": "Screened",
+            "description": "기간 안에 판정이 끝난 거래 수"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FieldCheck"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "days",
+          "screened",
+          "items"
+        ],
+        "title": "FieldChecks"
+      },
+      "FieldGuide": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "notice": {
+            "type": "string",
+            "title": "Notice"
+          },
+          "sanctions_levels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Sanctions Levels"
+          },
+          "fields": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FieldGuideItem"
+            },
+            "type": "object",
+            "title": "Fields",
+            "description": "키 = contracts.TX_FIELDS"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "notice",
+          "sanctions_levels",
+          "fields"
+        ],
+        "title": "FieldGuide"
+      },
+      "FieldGuideItem": {
+        "properties": {
+          "doc": {
+            "type": "string",
+            "title": "Doc",
+            "description": "주로 나오는 서류"
+          },
+          "meaning": {
+            "type": "string",
+            "title": "Meaning",
+            "description": "필드의 뜻"
+          },
+          "checks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Checks",
+            "description": "확인할 점"
+          },
+          "sanctions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sanctions",
+            "description": "제재 확인: auto(자동 대조) / manual(담당자 확인) / null(대상 아님)"
+          },
+          "refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Refs",
+            "description": "관련 규정 (참고 수준)"
+          },
+          "supplement_tip": {
+            "type": "string",
+            "title": "Supplement Tip",
+            "description": "보완 요청 시 고객에게 안내할 서류·유의사항"
+          }
+        },
+        "type": "object",
+        "required": [
+          "doc",
+          "meaning",
+          "checks",
+          "sanctions",
+          "refs",
+          "supplement_tip"
+        ],
+        "title": "FieldGuideItem"
       },
       "Health": {
         "properties": {

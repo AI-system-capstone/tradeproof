@@ -155,6 +155,37 @@ class ListResult(BaseModel):
     total: int = Field(description="같은 필터의 전체 건수 (페이지와 무관)")
 
 
+# ---------------------------------------------------------------- 검토 화면 안내 (필드 설명·자주 확인한 필드)
+class FieldGuideItem(BaseModel):
+    doc: str = Field(description="주로 나오는 서류")
+    meaning: str = Field(description="필드의 뜻")
+    checks: list[str] = Field(description="확인할 점")
+    sanctions: str | None = Field(description="제재 확인: auto(자동 대조) / manual(담당자 확인) / null(대상 아님)")
+    refs: list[str] = Field(description="관련 규정 (참고 수준)")
+    supplement_tip: str = Field(description="보완 요청 시 고객에게 안내할 서류·유의사항")
+
+
+class FieldGuide(BaseModel):
+    version: str
+    notice: str
+    sanctions_levels: dict[str, str]
+    fields: dict[str, FieldGuideItem] = Field(description="키 = contracts.TX_FIELDS")
+
+
+class FieldCheck(BaseModel):
+    field: str
+    count: int = Field(description="확인이 필요했던 거래 수 (아래 셋 중 하나라도)")
+    flagged: int = Field(description="판정 근거(규칙)가 붙은 거래 수")
+    conflicts: int = Field(description="Invoice·B/L 불일치 거래 수")
+    corrected: int = Field(description="담당자가 값을 정정한 거래 수")
+
+
+class FieldChecks(BaseModel):
+    days: int
+    screened: int = Field(description="기간 안에 판정이 끝난 거래 수")
+    items: list[FieldCheck]
+
+
 # ---------------------------------------------------------------- 운영
 class Health(BaseModel):
     status: Literal["ok"]
@@ -211,6 +242,16 @@ EX_LIST = {"items": [{"tx_id": _TX, "status": "completed", "bundle_id": "B-7", "
                       "submitted_at": "2026-11-13T05:54:02+00:00", "completed_at": "2026-11-13T05:54:04+00:00",
                       "reviewer_decision": None, "ai_feedback": None, "seller_name": "VALERIAN LABS DISTRIBUTION",
                       "buyer_name": "Fuji Coral Electronics LLC", "vessel_name": "EMERALD TRIUMPH"}], "total": 1}
+EX_FIELD_GUIDE = {"version": "field-guide-v1", "notice": "참고용 설명입니다.",
+                  "sanctions_levels": {"auto": "제재 리스트와 자동 대조합니다.", "manual": "담당자가 확인하세요."},
+                  "fields": {"vessel_name": {"doc": "B/L", "meaning": "물품을 실은 선박의 이름입니다.",
+                                             "checks": ["제재 선박 리스트와 일치하면 IMO 번호 등으로 동일 선박인지 판단"],
+                                             "sanctions": "auto", "refs": ["UCP 600 제20조 (선하증권)"],
+                                             "supplement_tip": "선박명이 선명한 선하증권 사본"}}}
+EX_FIELD_CHECKS = {"days": 30, "screened": 42, "items": [
+    {"field": "vessel_name", "count": 9, "flagged": 7, "conflicts": 2, "corrected": 3},
+    {"field": "seller_name", "count": 6, "flagged": 5, "conflicts": 0, "corrected": 2},
+    {"field": "amount", "count": 4, "flagged": 1, "conflicts": 3, "corrected": 0}]}
 EX_HEALTH = {"status": "ok", "bundle_id": "B-7", "model_id": "model-v3", "rules_version": "rules-v3",
              "list_id": "list-v14", "rules_supported": ["rules-v2", "rules-v3"], "shadow_bundle_id": None,
              "storage": "postgres", "blob": "minio"}
