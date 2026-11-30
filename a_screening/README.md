@@ -19,6 +19,7 @@ AI는 OCR에만 쓰고, 필드 추출·매칭·분류는 모두 코드입니다.
 | `screening/match.py` | 판정 순수 함수 `screen(fields, index, rules_version, ocr)` |
 | `store.py` | 저장소 (메모리·Postgres). 테이블 정의는 `common/schema/10_a_screening.sql` |
 | `ui/review.html` | 담당자 검토 화면 (`GET /review`, 외부 라이브러리 없음) |
+| `ui/field_guide.json` | 필드 설명표: 뜻·확인할 점·관련 규정(참고)·제재 확인 대상·보완 안내 (검토 화면 안내 패널, 판정에는 안 씀) |
 | `sanctions/`, `docs/`, `db/`, `run_all.sh` | 시연 데이터 생성: 제재 리스트 → 합성 서류 100건 → OCR → 평가 → 과거 거래 적재 (데이터 담당이 정해지면 `dataset/`로 이관) |
 | `tools/loadgen.py` | 시연용 트래픽 생성기 |
 
@@ -30,6 +31,8 @@ AI는 OCR에만 쓰고, 필드 추출·매칭·분류는 모두 코드입니다.
 | `GET /screenings`, `GET /screenings/{tx_id}` | 목록·상세 (분류, 근거, 추출 필드, 처리 상태) |
 | `GET /screenings/{tx_id}/documents/{doc_type}` | 원문 서류 이미지 (검토 화면용) |
 | `POST /screenings/{tx_id}/review` | 담당자 판단·필드 정정. 정정 값으로 재판정해 고위험이면 승인 불가(409) |
+| `GET /field-guide` | 필드 설명표 (`ui/field_guide.json`) |
+| `GET /field-checks?days=30&limit=3` | 자주 확인이 필요했던 필드 Top N (판정 근거·서류 불일치·담당자 정정 거래 수) |
 | `GET /metrics` | Prometheus 지표 (`bundle_id` 라벨) |
 | `GET /healthz`, `GET /livez`, `GET /meta` | 준비 상태·생존·계약 값 |
 
