@@ -146,6 +146,34 @@
   dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); max-width: 520px; width: 92vw; }
   dialog::backdrop { background: rgba(0,0,0,.45); }
   dialog h3 { margin-top: 0; }
+  /* 필드 안내 (Smart Check-Pass): 뜻·확인할 점·관련 규정, 제재 확인 배지, 자주 확인한 필드, 보완 안내 */
+  .guide { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 6px; padding: 10px 12px;
+           margin-bottom: 10px; background: var(--accent-weak); }
+  .guide h3 { margin: 0 0 4px; font-size: 15px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .guide h3 .doc { font-size: 12px; font-weight: 400; color: var(--muted); }
+  .guide p { margin: 4px 0; }
+  .guide h4 { margin: 8px 0 2px; font-size: 12px; color: var(--muted); }
+  .guide ul { margin: 2px 0; padding-left: 18px; }
+  .guide li { margin: 2px 0; }
+  .guide details { margin-top: 6px; font-size: 12px; }
+  .guide summary { cursor: pointer; color: var(--accent); }
+  .guide .now li.warn { color: var(--warn); font-weight: 600; }
+  .guide .now li.hit { color: var(--hold); font-weight: 700; }
+  .guide.empty { border-left-color: var(--line); background: transparent; color: var(--muted); }
+  .badge.sanc { color: var(--hold); background: var(--hold-bg); font-size: 11px; padding: 0 6px; }
+  .badge.sanc.manual { color: var(--warn); background: var(--warn-bg); }
+  .sanc-line { display: block; font-size: 11px; margin-top: 2px; }
+  .sanc-line.hit { color: var(--hold); font-weight: 700; }
+  .sanc-line.ok { color: var(--pass); }
+  .sanc-line.manual { color: var(--muted); }
+  .topchecks { padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
+  .topchecks h2 { font-size: 12px; margin: 0 0 4px; color: var(--muted); font-weight: 600; }
+  .topchecks ol { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+  .topchecks button { border: 0; background: none; padding: 0; color: var(--accent); font-weight: 600; text-align: left; }
+  .topchecks .n { font-variant-numeric: tabular-nums; font-weight: 700; }
+  .topchecks .why { color: var(--muted); }
+  .supp textarea { min-height: 230px; font-size: 13px; }
+  .supp .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
 </head>
@@ -181,6 +209,7 @@
         <span class="muted" id="listInfo" aria-live="polite"></span>
       </div>
     </form>
+    <section class="topchecks" id="topChecks" aria-label="자주 확인이 필요했던 필드"></section>
     <div id="listError" role="alert"></div>
     <ul id="listbox" role="listbox" tabindex="0" aria-label="심사 건 (위·아래 화살표로 이동)"></ul>
     <nav class="pager" aria-label="페이지">
@@ -327,7 +356,9 @@ const enc = encodeURIComponent;
 const S = {
   items: [], total: 0, offset: 0, selected: null, // 목록
   detail: null, docTab: "invoice", activeField: null, docUrls: {}, docErr: {}, loadSeq: 0,
+  guide: null, guideErr: null,      // 필드 설명표 (GET /field-guide). 못 받아도 검토는 된다
 };
+const CHECK_DAYS = 30;              // 자주 확인한 필드: 최근 N일
 
 /* ------------------------------------------------------------------ 목록 */
 function initFilters() {
@@ -371,6 +402,7 @@ async function loadList(quiet) {
   if (!quiet) { $("listError").replaceChildren(); $("listInfo").textContent = "불러오는 중…"; }
   S.listBusy = true;
   loadFeedbackSummary();
+  loadFieldChecks();
   try {
     const d = await api(listQuery(cls, PAGE_SIZE, S.offset));
     const total = d.total || 0, items = d.items || [];
@@ -406,6 +438,161 @@ function updateBundleOptions(items) {
 }
 
 /** 오른쪽 위 요약: /metrics 의 tradeproof_review_feedback{bundle_id, verdict} 를 번들별로 */
+/* ------------------------------------------------------------------ 필드 안내 (Smart Check-Pass)
+ * 설명표는 a_screening/ui/field_guide.json (GET /field-guide). 판정에는 쓰지 않는 참고 정보다. */
+async function loadGuide() {
+  try { S.guide = await api("/field-guide"); S.guideErr = null; }
+  catch (e) { S.guide = null; S.guideErr = e; }
+  if (S.detail) renderDetailKeepDocs();
+}
+/** 문서 이미지는 다시 받지 않고 상세만 다시 그린다 */
+function renderDetailKeepDocs() {
+  const keepUrls = S.docUrls, keepErr = S.docErr, keepTab = S.docTab, keepField = S.activeField;
+  renderDetail();
+  S.docUrls = keepUrls; S.docErr = keepErr; switchDoc(keepTab, true);
+  if (keepField) selectField(keepField, false);
+}
+function guideOf(f) { return (S.guide && S.guide.fields && S.guide.fields[f]) || null; }
+const SANCTION_RULE = /^(party|vessel)_/;           // 제재 리스트 매칭 규칙 (당사자·선박)
+function sanctionHits(d, f) {
+  return (d.reasons || []).filter((r) => r.field === f && SANCTION_RULE.test(r.rule || ""));
+}
+function sanctionBadge(f) {
+  const g = guideOf(f);
+  if (!g || !g.sanctions) return null;
+  const auto = g.sanctions === "auto";
+  return el("span", { class: "badge sanc" + (auto ? "" : " manual"),
+    title: (S.guide.sanctions_levels || {})[g.sanctions] || "",
+    text: auto ? "⚑ 제재 확인 · 자동 대조" : "⚑ 제재 확인 · 담당자" });
+}
+/** 필드 표 한 줄: 제재 확인 대상이면 지금 거래의 매칭 결과 */
+function sanctionLine(d, f) {
+  const g = guideOf(f);
+  if (!g || !g.sanctions) return null;
+  if (g.sanctions !== "auto")
+    return el("span", { class: "sanc-line manual", text: "자동 대조 안 함: 제재 국가·지역·품목 직접 확인" });
+  const hits = sanctionHits(d, f);
+  if (hits.length) return el("span", { class: "sanc-line hit",
+    text: "⚠ " + hits.map((r) => (C.RULE_LABELS[r.rule] || r.rule) + (r.matched_name ? " → " + r.matched_name : "")).join(", ") });
+  if (!d.classification) return el("span", { class: "sanc-line manual", text: "판정 전" });
+  return el("span", { class: "sanc-line ok", text: "✓ 리스트 일치 없음 (" + show(d.list_id) + ")" });
+}
+
+/** 필드 안내 패널: 뜻 · 이 거래에서 · 확인할 점 · 관련 규정 */
+function renderGuide(d, f) {
+  if (!f) return el("div", { class: "guide empty" },
+    S.guideErr ? "필드 설명표를 불러오지 못했습니다 (" + show(S.guideErr.message) + "). 검토는 그대로 할 수 있습니다."
+               : "필드 행이나 원문의 상자를 누르면 그 필드의 뜻과 확인할 점이 여기 나옵니다.");
+  const g = guideOf(f);
+  const label = C.FIELD_LABELS[f] || f;
+  const box = el("div", { class: "guide", role: "region", "aria-label": label + " 안내" },
+    el("h3", null, label, g ? el("span", { class: "doc", text: g.doc }) : null, sanctionBadge(f)));
+  if (!g) { box.append(el("p", { class: "muted", text: "이 필드의 설명이 아직 없습니다." })); return box; }
+  box.append(el("p", { text: g.meaning }));
+
+  // 이 거래에서: 값, 신뢰도, 서류 불일치, 판정 근거, 정정, 제재 매칭
+  const x = (d.extracted_fields || {})[f] || {};
+  const value = (d.fields || {})[f] ?? x.value;
+  const now = [];
+  now.push(el("li", null, "추출 값: ", el("span", { class: "mono", text: show(value) }),
+    x.source_doc ? " (" + (C.DOC_LABELS[x.source_doc] || x.source_doc) + ")" : ""));
+  if (value === null || value === undefined || value === "")
+    now.push(el("li", { class: "warn", text: "⚠ 값을 읽지 못했습니다. 원문을 직접 확인하세요." }));
+  if (isLowConf(x)) now.push(el("li", { class: "warn",
+    text: "⚠ OCR 신뢰도 " + x.confidence.toFixed(1) + " (기준 " + C.OCR_CONFIDENCE_MIN + " 미만): 글자를 잘못 읽었을 수 있습니다." }));
+  const cf = conflictMap(d)[f];
+  if (cf) now.push(el("li", { class: "warn", text: "⚠ 서류 불일치: Invoice " + show(cf.invoice) + " / B/L " + show(cf.bl) }));
+  const hits = sanctionHits(d, f);
+  for (const r of hits) now.push(el("li", { class: "hit",
+    text: "⚠ 제재 리스트 " + (C.RULE_LABELS[r.rule] || r.rule) + ": " + show(r.matched_name) +
+          (r.entry_id ? " (" + r.entry_id + ")" : "") + (typeof r.score === "number" ? " · 점수 " + r.score.toFixed(2) : "") }));
+  for (const r of (d.reasons || []).filter((r) => r.field === f && !SANCTION_RULE.test(r.rule || "")
+                                              && r.rule !== "low_confidence" && r.rule !== "doc_conflict"))
+    now.push(el("li", { class: "warn", text: "⚠ " + (C.RULE_LABELS[r.rule] || r.rule) }));
+  if (g.sanctions === "auto" && !hits.length && d.classification)
+    now.push(el("li", { text: "✓ 제재 리스트(" + show(d.list_id) + ")와 일치 없음" }));
+  if (g.sanctions === "manual") now.push(el("li", { text: "제재 국가·지역·품목 여부는 자동 대조하지 않습니다. 직접 확인하세요." }));
+  if (d.corrected_fields && f in d.corrected_fields)
+    now.push(el("li", { text: "담당자 정정: " + show(d.corrected_fields[f]) }));
+  box.append(el("h4", { text: "이 거래에서" }), el("ul", { class: "now" }, now),
+    el("h4", { text: "확인할 점" }), el("ul", null, g.checks.map((c) => el("li", { text: c }))));
+  if (g.refs && g.refs.length)
+    box.append(el("details", null, el("summary", { text: "관련 규정 자세히 보기" }),
+      el("ul", null, g.refs.map((r) => el("li", { text: r }))),
+      el("p", { class: "tagline", text: S.guide.notice })));
+  return box;
+}
+
+/** 왼쪽 위: 최근 CHECK_DAYS 일 동안 자주 확인이 필요했던 필드 Top 3 (판정 근거·서류 불일치·담당자 정정) */
+async function loadFieldChecks() {
+  const box = $("topChecks");
+  let body;
+  try { body = await api("/field-checks?days=" + CHECK_DAYS + "&limit=3"); }
+  catch (_) { box.replaceChildren(); return; }     // 못 받으면 칸만 비운다 (목록·검토는 그대로)
+  const title = el("h2", { text: "최근 " + body.days + "일 자주 확인이 필요했던 필드" });
+  if (!body.items.length) {
+    box.replaceChildren(title, el("p", { class: "muted", style: "margin:0",
+      text: "아직 기록이 없습니다. 판정·정정이 쌓이면 여기 나옵니다." }));
+    return;
+  }
+  box.replaceChildren(title, el("ol", null, body.items.map((it) => {
+    const why = [["근거", it.flagged], ["불일치", it.conflicts], ["정정", it.corrected]]
+      .filter(([, n]) => n).map(([k, n]) => k + " " + n).join(" · ");
+    return el("li", null,
+      el("button", { type: "button", title: "열려 있는 건에서 이 필드 안내 보기",
+        onclick: () => { if (S.detail) selectField(it.field, true); },
+        text: C.FIELD_LABELS[it.field] || it.field }),
+      " ", el("span", { class: "n", text: it.count + "건" }),
+      " / " + body.screened + "건 ", el("span", { class: "why", text: why ? "(" + why + ")" : "" }));
+  })));
+}
+
+/** 고객 보완 안내 문구 (초안). 실제 발송은 하지 않는다. 제재 관련 내용은 넣지 않는다 */
+function supplementItems(d) {
+  const items = [], seen = new Set();
+  for (const c of d.conflicts || []) {
+    if (!c || !c.field || seen.has(c.field)) continue;
+    seen.add(c.field);
+    const g = guideOf(c.field);
+    items.push("- " + (C.FIELD_LABELS[c.field] || c.field) + ": Invoice(" + show(c.invoice) + ")와 B/L(" + show(c.bl) +
+      ")의 기재 내용이 서로 다릅니다. 두 서류가 같도록 정정해 주세요." + (g ? "\n  · 준비할 서류: " + g.supplement_tip : ""));
+  }
+  const ef = d.extracted_fields || {};
+  for (const r of d.reasons || []) {
+    if (!r.field || seen.has(r.field) || (r.rule !== "missing_field" && r.rule !== "low_confidence")) continue;
+    seen.add(r.field);
+    const g = guideOf(r.field), src = (ef[r.field] || {}).source_doc;
+    items.push("- " + (src ? (C.DOC_LABELS[src] || src) + "의 " : "") + (C.FIELD_LABELS[r.field] || r.field) +
+      ": 글자가 선명하지 않아 확인이 어렵습니다." + "\n  · 준비할 서류: " + (g ? g.supplement_tip : "선명한 사본"));
+  }
+  return items;
+}
+function renderSupplement(d) {
+  const sec = el("section", { class: "card supp", "aria-labelledby": "suppTitle" },
+    el("h2", { id: "suppTitle", text: "고객 보완 안내 문구 (초안)" }));
+  if (!d.classification) { sec.append(el("p", { class: "muted", text: "판정이 끝나면 보완이 필요한 항목을 모아 문구를 만듭니다." })); return sec; }
+  const items = supplementItems(d);
+  if (!items.length) {
+    sec.append(el("p", { class: "muted", text: "보완이 필요한 항목이 없습니다 (서류 불일치·판독 불가 없음)." }));
+    return sec;
+  }
+  const text = ["안녕하세요. 외환 업무 담당자입니다.",
+    "제출해 주신 수출입 서류(" + d.tx_id + ")를 확인하는 중 아래 항목의 보완이 필요합니다.", "",
+    ...items, "", "보완 서류를 보내 주시면 이어서 처리하겠습니다. 감사합니다."].join("\n");
+  const ta = el("textarea", { id: "suppText", "aria-label": "고객 보완 안내 문구 (고쳐서 쓸 수 있음)" });
+  ta.value = text;
+  const msg = el("span", { class: "muted", "aria-live": "polite" });
+  const copy = el("button", { type: "button", class: "primary", text: "문구 복사",
+    onclick: async () => {
+      try { await navigator.clipboard.writeText(ta.value); }
+      catch (_) { ta.select(); document.execCommand("copy"); }
+      msg.textContent = "복사했습니다. 메신저·문자에 붙여 넣으세요.";
+    } });
+  sec.append(ta, el("div", { class: "row" }, copy, msg),
+    el("p", { class: "tagline", text: "보내기는 하지 않습니다 (복사만). 제재 리스트 일치 여부 등 심사 내용은 고객 안내문에 넣지 마세요." }));
+  return sec;
+}
+
 async function loadFeedbackSummary() {
   try {
     const res = await fetch("/metrics");
@@ -601,9 +788,11 @@ function renderDetail() {
         el("p", { class: "tagline", text: "파란 상자: 추출 위치 · 점선: 신뢰도 낮음 · 상자나 필드 행을 누르면 강조됩니다." })),
       el("section", { class: "card", "aria-labelledby": "fieldTitle" },
         el("h2", { id: "fieldTitle", text: "추출 필드 · 정정" }),
+        el("div", { id: "fieldGuide", "aria-live": "polite" }, renderGuide(d, S.activeField)),
         renderFieldTable(d, conflicts),
         el("p", { class: "tagline" },
           "굵은 글씨 = 스크리닝 필드. 신뢰도 " + C.OCR_CONFIDENCE_MIN + " 미만은 ⚠ 표시. 값을 고친 필드만 정정으로 보냅니다."))),
+    renderSupplement(d),
     renderReview(d));
   $("docTabs").addEventListener("keydown", (ev) => {
     if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
@@ -711,7 +900,8 @@ function renderFieldTable(d, conflicts) {
     if (input.value !== input.dataset.orig) input.classList.add("changed");
     const tr = el("tr", { "data-field": f, class: C.SCREEN_FIELDS.includes(f) ? "screen" : null,
                          onclick: (ev) => { if (ev.target.tagName !== "INPUT") selectField(f, true); } },
-      el("td", null, el("label", { for: inputId, text: C.FIELD_LABELS[f] || f }), el("div", { class: "tagline mono", text: f })),
+      el("td", null, el("label", { for: inputId, text: C.FIELD_LABELS[f] || f }), " ", sanctionBadge(f),
+        el("div", { class: "tagline mono", text: f }), sanctionLine(d, f)),
       el("td", { class: "mono" }, show(value),
         f in corrected ? el("span", { class: "tagline", text: " (정정됨)" }) : null,
         cf ? el("span", { class: "conflict" }, el("strong", { text: "⚠ 서류 불일치 " }),
@@ -797,6 +987,8 @@ function scrollToActive() {
 /** 필드 선택: 해당 서류 탭으로 바꾸고 bbox 강조·스크롤, 필드 행 강조 */
 function selectField(f, scrollRow) {
   S.activeField = f;
+  const g = $("fieldGuide");
+  if (g && S.detail) g.replaceChildren(renderGuide(S.detail, f));
   for (const tr of document.querySelectorAll("#fieldTable tbody tr")) tr.classList.toggle("sel", tr.dataset.field === f);
   if (scrollRow) {
     const tr = document.querySelector('#fieldTable tbody tr[data-field="' + f + '"]');
@@ -928,6 +1120,7 @@ async function submitReview(decision) {
     }
     const it = S.items.find((x) => x.tx_id === d.tx_id);
     if (it) { it.reviewer_decision = updated.reviewer_decision || decision; renderList(); }
+    loadFieldChecks();                              // 정정이 생겼을 수 있음
   } catch (e) {
     buttons.forEach((b) => (b.disabled = false));
     $("reviewMsg").replaceChildren(errorBox(e, e.status === 409 ? "지금은 판단을 남길 수 없습니다." : "저장하지 못했습니다."));
@@ -947,6 +1140,7 @@ async function start() {
     return;
   }
   initFilters();
+  loadGuide();
   loadList();
 }
 start();

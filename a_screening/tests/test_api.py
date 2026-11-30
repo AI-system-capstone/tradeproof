@@ -988,3 +988,55 @@ def test_review_rescreen_unread_screening_field_is_review(env, monkeypatch):
     rs = A.rescreen(rec_no_fields, {"seller_name": "Some Clean Trading Co"})
     assert rs["classification"] == C.REVIEW
     assert {r["field"] for r in rs["reasons"] if r["rule"] == C.RULE_MISSING_FIELD} == {"buyer_name", "vessel_name"}
+
+
+# ---------------------------------------------------------------- 필드 안내 (설명표·자주 확인한 필드)
+def test_field_guide_covers_every_field():
+    r = client.get("/field-guide")
+    assert r.status_code == 200, r.text
+    g = r.json()
+    assert set(g["fields"]) == set(C.TX_FIELDS)          # 13개 필드 전부, 모르는 키 없음
+    for f, x in g["fields"].items():
+        assert x["meaning"] and x["checks"] and x["supplement_tip"], f
+        assert x["sanctions"] in (None, *g["sanctions_levels"]), f
+    assert {f for f, x in g["fields"].items() if x["sanctions"] == "auto"} == set(C.SCREENING_FIELDS)
+
+
+def test_field_guide_missing_404(monkeypatch, tmp_path):
+    monkeypatch.setattr(A, "FIELD_GUIDE", tmp_path / "none.json")
+    assert_error(client.get("/field-guide"), 404, C.ERR_NOT_FOUND)
+
+
+def test_field_check_counts():
+    from a_screening.store import field_check_counts
+    rows = [
+        ([{"field": "amount", "invoice": "1", "bl": "2"}], [{"rule": "low_confidence", "field": "amount"},
+                                                             {"rule": "missing_field", "field": "amount"}], None),
+        ([], [{"rule": "vessel_fuzzy", "field": "vessel_name"}], {"vessel_name": "CALM"}),
+        ([], [{"rule": C.RULE_PROCESSING_FAILED, "field": None}], {"amount": "3"}),
+        ([], [], None),
+    ]
+    got = field_check_counts(rows, 3)
+    # amount: 거래 2건 (한 거래에 근거 2개 + 불일치여도 1번만), vessel_name: 1건
+    assert got == [{"field": "amount", "count": 2, "flagged": 1, "conflicts": 1, "corrected": 1},
+                   {"field": "vessel_name", "count": 1, "flagged": 1, "conflicts": 0, "corrected": 1}]
+    assert field_check_counts(rows, 1) == got[:1] and field_check_counts([], 3) == []
+
+
+def test_field_checks_api(env):
+    tx = submit(env, json={"fields": truth_fields()})["tx_id"]
+    env.run()
+    flagged = {r["field"] for r in get(tx)["reasons"] if r.get("field")}
+    assert flagged
+    r = client.post(f"/screenings/{tx}/review", json={"decision": "HOLD", "reviewer": "kim",
+                                                       "corrected_fields": {"amount": "9,999.00"}})
+    assert r.status_code == 200, r.text
+    body = client.get("/field-checks", params={"days": 30, "limit": 20}).json()
+    assert body["days"] == 30 and body["screened"] >= 1
+    by = {i["field"]: i for i in body["items"]}
+    assert flagged <= set(by) and by["amount"]["corrected"] >= 1
+    counts = [i["count"] for i in body["items"]]
+    assert counts == sorted(counts, reverse=True)
+    assert len(client.get("/field-checks").json()["items"]) <= 3          # 기본 Top 3
+    for bad in ({"days": 0}, {"limit": 0}, {"limit": 21}):
+        assert_error(client.get("/field-checks", params=bad), 422, C.ERR_VALIDATION)
